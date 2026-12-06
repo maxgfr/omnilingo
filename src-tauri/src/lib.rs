@@ -4,6 +4,7 @@ use tauri::Manager;
 
 mod commands;
 mod db;
+mod secrets;
 
 pub struct DbState(pub Mutex<rusqlite::Connection>);
 pub struct BaseDirState(pub PathBuf);

@@ -6,7 +6,7 @@ pub fn init_database(base_dir: &Path) -> Result<Connection, String> {
     let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open database: {}", e))?;
 
     // Enable WAL mode for better performance
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")
         .map_err(|e| format!("Failed to set pragmas: {}", e))?;
 
     register_custom_functions(&conn)?;
@@ -123,6 +123,11 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
         let migration_sql = include_str!("../migrations/010_dictionary_entries.sql");
         conn.execute_batch(migration_sql)
             .map_err(|e| format!("Migration 010 failed: {}", e))?;
+    }
+
+    if current_version < 11 {
+        conn.execute_batch(include_str!("../migrations/011_sealed_ai_key.sql"))
+            .map_err(|e| format!("Migration 011 failed: {}", e))?;
     }
 
     Ok(())
