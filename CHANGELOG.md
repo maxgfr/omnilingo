@@ -1,3 +1,12 @@
+## [2.17.4](https://github.com/maxgfr/omnilingo/compare/v2.17.3...v2.17.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** pin PQBox policy at its merged main commit ([77e7ad5](https://github.com/maxgfr/omnilingo/commit/77e7ad569e0c0e2132ee3813517d17f4828dcfdb))
+* **security:** align application cryptography with pqbox ([23b2948](https://github.com/maxgfr/omnilingo/commit/23b2948c3ab8b0c126d2a48d2bf507df99de26c6))
+* **security:** update SQLite and vulnerable dependencies ([aacf47f](https://github.com/maxgfr/omnilingo/commit/aacf47f5cdf004e58b76525e2878c77c522778c6))
+
 ## [2.17.3](https://github.com/maxgfr/omnilingo/compare/v2.17.2...v2.17.3) (2026-10-23)
 
 
