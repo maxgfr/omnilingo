@@ -42,7 +42,7 @@ pub fn update_setting(state: State<'_, DbState>, key: String, value: String) -> 
     let db = state.db();
     let allowed = [
         "dark_mode", "active_language_pair_id",
-        "ai_provider", "ai_api_key", "ai_model",
+        "ai_provider", "ai_model",
     ];
     if !allowed.contains(&key.as_str()) {
         return Err(format!("Invalid setting key: {}", key));

@@ -36,7 +36,7 @@ async fn send_with_retry(
     Err("Max retries exceeded for 429 rate limit".into())
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct AiSettings {
     pub provider: String,
     pub api_key: String,
@@ -86,7 +86,7 @@ fn build_language_system_message(db: &rusqlite::Connection) -> Option<ChatMessag
              JOIN settings s ON s.active_language_pair_id = lp.id
              WHERE s.id = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get::<_, String>(0).unwrap_or_else(|_| "claude-code".into()), row.get::<_, String>(1).unwrap_or_default())),
         )
         .ok();
     pair.map(|(source, target)| ChatMessage {
@@ -101,21 +101,17 @@ fn build_language_system_message(db: &rusqlite::Connection) -> Option<ChatMessag
 }
 
 pub fn get_ai_settings(db: &rusqlite::Connection) -> Result<AiSettings, String> {
-    db.query_row(
-        "SELECT ai_provider, ai_api_key, ai_model FROM settings WHERE id = 1",
+    let (provider, model): (String, String) = db.query_row(
+        "SELECT ai_provider, ai_model FROM settings WHERE id = 1",
         [],
-        |row| {
-            let provider: String = row.get::<_, String>(0).unwrap_or_else(|_| "claude-code".into());
-            let api_key: String = row.get::<_, String>(1).unwrap_or_default();
-            let model: String = row.get::<_, String>(2).unwrap_or_default();
-            Ok(AiSettings {
-                model: if model.is_empty() { default_model(&provider).to_string() } else { model },
-                provider,
-                api_key,
-            })
-        },
-    )
-    .map_err(|e| format!("Failed to get AI settings: {}", e))
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(|_| "Failed to get AI preferences")?;
+    let api_key = crate::secrets::read_ai_key(db)?;
+    Ok(AiSettings {
+        model: if model.is_empty() { default_model(&provider).to_string() } else { model },
+        provider,
+        api_key,
+    })
 }
 
 #[tauri::command]
@@ -128,12 +124,7 @@ pub fn get_ai_settings_cmd(state: State<'_, DbState>) -> Result<AiSettings, Stri
 pub fn set_ai_provider(state: State<'_, DbState>, provider: String, api_key: String, model: String) -> Result<(), String> {
     let db = state.db();
     let final_model = if model.is_empty() { default_model(&provider).to_string() } else { model };
-    db.execute(
-        "UPDATE settings SET ai_provider = ?1, ai_api_key = ?2, ai_model = ?3 WHERE id = 1",
-        rusqlite::params![provider, api_key, final_model],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    crate::secrets::save_ai_key(&db, &provider, &final_model, &api_key)
 }
 
 // ─── Core AI routing (internal, reusable) ────────────────────────────────────

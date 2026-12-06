@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import * as bridge from "../lib/bridge";
 import type { Settings, LanguagePair, AiSettings } from "../types";
 
@@ -77,6 +77,31 @@ export interface AppState {
   resetAllState: () => void;
 }
 
+const STORE_NAME = "omnilingo-app-store";
+
+// The backend is authoritative and migrates its old SQLite credential before returning it.
+// Do not overwrite the legacy UI store until that has succeeded, including a rare older
+// profile where the UI was the only copy.
+function legacyUiCredential(): { apiKey: string; provider: string; model: string } | null {
+  try {
+    const state = JSON.parse(localStorage.getItem(STORE_NAME) || "null")?.state;
+    if (typeof state?.aiApiKey !== "string" || !state.aiApiKey) return null;
+    return { apiKey: state.aiApiKey, provider: state.aiProvider || "claude-code", model: state.aiModel || "" };
+  } catch { return null; }
+}
+let credentialMigrationComplete = false;
+async function loadSecureAiSettings(): Promise<AiSettings> {
+  let ai = await bridge.getAiSettings();
+  const legacy = legacyUiCredential();
+  if (!ai.api_key && legacy) {
+    await bridge.setAiProvider(legacy.provider, legacy.apiKey, legacy.model);
+    ai = await bridge.getAiSettings();
+    if (ai.api_key !== legacy.apiKey) throw new Error("Credential migration not committed");
+  }
+  credentialMigrationComplete = true;
+  return ai;
+}
+
 export const useAppStore = create<AppState>()(
   persist(
     (set, get) => ({
@@ -105,7 +130,7 @@ export const useAppStore = create<AppState>()(
           ]);
           let ai: AiSettings | null = null;
           try {
-            ai = await bridge.getAiSettings();
+            ai = await loadSecureAiSettings();
           } catch { /* ignore */ }
 
           set((state) => {
@@ -121,7 +146,7 @@ export const useAppStore = create<AppState>()(
               ...(ai ? {
                 aiProvider: ai.provider,
                 aiModel: ai.model,
-                aiApiKey: state.aiApiKey || ai.api_key,
+                aiApiKey: ai.api_key,
               } : {}),
             };
           });
@@ -153,6 +178,7 @@ export const useAppStore = create<AppState>()(
       // ── AI actions ───────────────────────────────────────────────
       setAiConfig: async (provider, apiKey, model, customUrl) => {
         await bridge.setAiProvider(provider, apiKey, model);
+        credentialMigrationComplete = true;
         set({
           aiProvider: provider,
           aiApiKey: apiKey,
@@ -163,7 +189,7 @@ export const useAppStore = create<AppState>()(
 
       loadAiSettings: async () => {
         try {
-          const ai = await bridge.getAiSettings();
+          const ai = await loadSecureAiSettings();
           set(() => ({
             aiProvider: ai.provider,
             aiModel: ai.model,
@@ -201,11 +227,28 @@ export const useAppStore = create<AppState>()(
         }),
     }),
     {
-      name: "omnilingo-app-store",
+      name: STORE_NAME,
+      storage: createJSONStorage(() => ({
+        getItem: (key) => localStorage.getItem(key),
+        setItem: (key, value) => {
+          if (!credentialMigrationComplete && legacyUiCredential()) return;
+          localStorage.setItem(key, value);
+        },
+        removeItem: (key) => localStorage.removeItem(key),
+      })),
+      merge: (persisted, state) => {
+        const old = (persisted || {}) as Partial<AppState>;
+        return {
+          ...state,
+          ...(typeof old.activePairId === "number" ? { activePairId: old.activePairId } : {}),
+          ...(typeof old.aiProvider === "string" ? { aiProvider: old.aiProvider } : {}),
+          ...(typeof old.aiModel === "string" ? { aiModel: old.aiModel } : {}),
+          ...(typeof old.aiCustomUrl === "string" ? { aiCustomUrl: old.aiCustomUrl } : {}),
+        };
+      },
       partialize: (state) => ({
         activePairId: state.activePairId,
         aiProvider: state.aiProvider,
-        aiApiKey: state.aiApiKey,
         aiModel: state.aiModel,
         aiCustomUrl: state.aiCustomUrl,
       }),
