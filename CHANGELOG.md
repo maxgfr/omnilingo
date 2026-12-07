@@ -1,3 +1,10 @@
+## [2.17.5](https://github.com/maxgfr/omnilingo/compare/v2.17.4...v2.17.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* update shared crypto and LLM dependencies ([825c9a5](https://github.com/maxgfr/omnilingo/commit/825c9a5930842e958f18dd9bbb6282fbc56ad9fb))
+
 ## [2.17.4](https://github.com/maxgfr/omnilingo/compare/v2.17.3...v2.17.4) (2026-12-06)
 
 
