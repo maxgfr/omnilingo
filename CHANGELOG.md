@@ -1,3 +1,10 @@
+## [2.17.6](https://github.com/maxgfr/omnilingo/compare/v2.17.5...v2.17.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update serde_json to 1.0.157 for RustSec advisories ([62f5b6d](https://github.com/maxgfr/omnilingo/commit/62f5b6dacab262078195762a4addb8ad13df0511))
+
 ## [2.17.5](https://github.com/maxgfr/omnilingo/compare/v2.17.4...v2.17.5) (2026-12-07)
 
 

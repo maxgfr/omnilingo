@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "omnilingo"
-version = "2.17.5"
+version = "2.17.6"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
