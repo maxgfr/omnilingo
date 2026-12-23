@@ -34,7 +34,12 @@ import { useStreamingResponse } from "../lib/useStreamingResponse";
 import type { ConversationScenario, ConversationSession } from "../types";
 
 // Module-level cache to avoid reloading on tab switch
-let _convCache: { pairId: number; scenarios: ConversationScenario[]; sessions: ConversationSession[] } | null = null;
+let _convCache: {
+  pairId: number;
+  scenarios: ConversationScenario[];
+  sessions: ConversationSession[];
+  hasOlder: boolean;
+} | null = null;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,6 +58,7 @@ interface Notice {
   detail?: string;
 }
 
+/** How many saved conversations are read at first, and each time older ones are asked for. */
 const HISTORY_LENGTH = 200;
 
 function newConversationRecord(): SavedConversation {
@@ -199,6 +205,8 @@ export default function Conversation() {
   // ---- Home data ----
   const [customScenarios, setCustomScenarios] = useState<ConversationScenario[]>([]);
   const [sessions, setSessions] = useState<ConversationSession[]>([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const historyLength = useRef(HISTORY_LENGTH);
   const [showNewScenarioForm, setShowNewScenarioForm] = useState(false);
   const [newScenario, setNewScenario] = useState({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
 
@@ -262,26 +270,34 @@ export default function Conversation() {
   const [homeLoading, setHomeLoading] = useState(false);
 
   // ---- Load home data ----
-  const loadHomeData = useCallback(async (forceRefresh = false) => {
+  const loadHomeData = useCallback(async (forceRefresh = false, older = 0) => {
     if (!pairId) return;
+    if (!forceRefresh) historyLength.current = HISTORY_LENGTH;
 
     // Use module-level cache if pair hasn't changed (unless forced)
     if (!forceRefresh && _convCache && _convCache.pairId === pairId) {
       setCustomScenarios(_convCache.scenarios);
       setSessions(_convCache.sessions);
+      setHasOlder(_convCache.hasOlder);
+      historyLength.current = Math.max(HISTORY_LENGTH, _convCache.sessions.length);
       setHomeLoading(false);
       return;
     }
 
     setHomeLoading(true);
     try {
-      const [scenarios, sessionsData] = await Promise.all([
+      const length = historyLength.current + older;
+      const [scenarios, found] = await Promise.all([
         bridge.getConversationScenarios(pairId),
-        bridge.getConversationSessions(pairId, HISTORY_LENGTH),
+        // One more than shown, to know whether there are older ones.
+        bridge.getConversationSessions(pairId, length + 1),
       ]);
-      _convCache = { pairId, scenarios, sessions: sessionsData };
+      historyLength.current = length;
+      const shown = found.slice(0, length);
+      _convCache = { pairId, scenarios, sessions: shown, hasOlder: found.length > length };
       setCustomScenarios(scenarios);
-      setSessions(sessionsData);
+      setSessions(shown);
+      setHasOlder(found.length > length);
     } catch (err) {
       setNotice({ failed: true, title: t("common.loadFailed"), detail: String(err) });
     } finally {
@@ -1192,6 +1208,15 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                     )}
                   </div>
                 ))}
+                {hasOlder && (
+                  <button
+                    onClick={() => loadHomeData(true, HISTORY_LENGTH)}
+                    disabled={homeLoading}
+                    className="w-full p-3 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 hover:border-amber-400 dark:hover:border-amber-600 transition-all disabled:opacity-50"
+                  >
+                    {t("conversation.showOlder")}
+                  </button>
+                )}
               </div>
             )}
           </section>

@@ -289,6 +289,7 @@
     "export": "Export",
     "inlineCorrection": "Inline corrections",
     "history": "History",
+    "showOlder": "Show older conversations",
     "scenarioNamePlaceholder": "Scenario name",
     "scenarioDescPlaceholder": "Short description",
     "scenarioPromptPlaceholder": "System prompt (instructions for the AI)",

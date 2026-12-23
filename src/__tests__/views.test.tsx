@@ -182,6 +182,16 @@ describe("conversation", () => {
     expect(calls("ask_ai_conversation")).toHaveLength(0);
   });
 
+  it("can be found again however old it is", async () => {
+    const saved = Array.from({ length: 201 }, (_, i) => ({ ...restaurant, id: 500 - i, title: `Talk ${201 - i}` }));
+    open(Conversation, { get_conversation_sessions: ({ limit }) => saved.slice(0, Number(limit)) });
+    await screen.findByText("Talk 2");
+    expect(screen.queryByText("Talk 1")).toBeNull();
+    fireEvent.click(screen.getByText("Show older conversations"));
+    await screen.findByText("Talk 1");
+    expect(screen.queryByText("Show older conversations")).toBeNull();
+  });
+
   it("is deleted only after a confirmation", async () => {
     open(Conversation, { get_conversation_sessions: () => [restaurant] });
     fireEvent.click(await screen.findByTitle("Delete"));

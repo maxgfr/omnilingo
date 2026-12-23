@@ -136,7 +136,7 @@ pub fn get_conversation_sessions(
             "SELECT id, language_pair_id, scenario_id, mode, title, messages, created_at
              FROM conversation_sessions
              WHERE language_pair_id = ?1
-             ORDER BY created_at DESC
+             ORDER BY created_at DESC, id DESC
              LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
