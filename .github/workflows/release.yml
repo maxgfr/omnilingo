@@ -12,10 +12,10 @@ permissions:
   issues: write
   pull-requests: write
 
-# One Release run at a time for a ref, and none is cancelled: semantic-release
-# publishes before the installers are built, so a push during the builds would
-# leave the published version without its macOS files. A newer push waits, and
-# its run covers every commit since. Tag and main runs each get their own group.
+# One Release run at a time for a ref, and none is cancelled: a push during the
+# builds would leave the tagged version without its macOS files, a draft for
+# ever. A newer push waits, and its run covers every commit since. Tag and main
+# runs each get their own group.
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -171,7 +171,46 @@ jobs:
             | **Linux** | `.AppImage` or `.deb` |
 
             Auto-update is built-in.
-          releaseDraft: false
+          # semantic-release left it as a draft; the publish job makes it public.
+          releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }}
           includeUpdaterJson: true
+
+  # ─────────────────────────────────────────────
+  # Make the release public, as the latest one
+  # ─────────────────────────────────────────────
+  publish:
+    name: Publish Release
+    needs: [resolve-version, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve-version.outputs.tag }}
+    steps:
+      # semantic-release left the release as a draft: "latest" is the previous version until this
+      # step. After a failed or cancelled build, "Re-run failed jobs" on this run finishes the
+      # release ("Re-run all jobs" does not: its tag exists, so semantic-release finds nothing to
+      # do). A version older than the current latest is published without taking its place.
+      - name: Publish the release once every file is there
+        run: |
+          version=${TAG#v}
+          uploaded=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+          for file in Omnilingo_"$version"_{aarch64,x64}.dmg Omnilingo_"$version"_{x64_en-US.msi,x64-setup.exe,amd64.AppImage,amd64.deb} Omnilingo-"$version"-1.x86_64.rpm latest.json; do
+            grep -qxF -- "$file" <<< "$uploaded" || { echo "::error::$TAG is not complete: $file is missing"; exit 1; }
+          done
+          # The in-app updater reads latest.json, which each build job completes in turn.
+          gh release download "$TAG" --pattern latest.json --output latest.json --clobber
+          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            url=$(jq -r --arg platform "$platform" '.platforms[$platform].url // ""' latest.json)
+            if [ "${url%/*}" != "https://github.com/$GH_REPO/releases/download/$TAG" ] || ! grep -qxF -- "${url##*/}" <<< "$uploaded"; then
+              echo "::error::latest.json has no update for $platform: re-run the build job of that platform"
+              exit 1
+            fi
+          done
+          current=$(gh release view --json tagName --jq .tagName)
+          latest=false
+          [ "$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)" != "$TAG" ] || latest=true
+          gh release edit "$TAG" --draft=false --latest="$latest"

@@ -134,8 +134,8 @@ The active live tables are: `language_pairs`, `settings`, `grammar_topics`, `ver
 
 ## CI/CD
 
-- **`build.yml`** (push / PR on `main`): commitlint (PRs only), frontend (typecheck + vitest + Vite build) on Ubuntu, Clippy + `cargo test` on macOS and Windows in parallel, `cargo audit` for dependency vulnerabilities. Both workflows have `concurrency.cancel-in-progress: true` so a fresh push immediately stops any older in-flight run on the same ref.
-- **`release.yml`** (push on `main` → semantic-release, or tag `v*`): builds macOS (arm64 + x64), Windows (x64) and Linux (x64) via tauri-action, creates a GitHub Release with bundled artifacts and the auto-update `latest.json`.
+- **`build.yml`** (push / PR on `main`): commitlint (PRs only), frontend (typecheck + vitest + Vite build) on Ubuntu, Clippy + `cargo test` on macOS and Windows in parallel, `cargo audit` for dependency vulnerabilities. A fresh push stops any older in-flight run on the same ref (`concurrency.cancel-in-progress: true`); `release.yml` never cancels a run.
+- **`release.yml`** (push on `main` → semantic-release, or tag `v*`): builds macOS (arm64 + x64), Windows (x64) and Linux (x64) via tauri-action, attaches the bundled artifacts and the auto-update `latest.json` to a draft GitHub Release, then publishes it as the latest one once every file is there. After a failed or cancelled build, "Re-run failed jobs" finishes the release.
 
 ### GitHub Secrets (optional)
 

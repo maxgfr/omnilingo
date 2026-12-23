@@ -24,6 +24,9 @@
       "assets": ["CHANGELOG.md", "package.json", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json", "src-tauri/Cargo.lock"],
       "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
     }],
-    "@semantic-release/github"
+    ["@semantic-release/github", {
+      "draftRelease": true,
+      "successComment": "This ${issue.pull_request ? 'pull request' : 'issue'} is included in version [${nextRelease.version}](https://github.com/maxgfr/omnilingo/releases/tag/${nextRelease.gitTag}), published once its files are built."
+    }]
   ]
 }
