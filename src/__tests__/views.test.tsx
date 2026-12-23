@@ -41,6 +41,7 @@ function backend(commands: Backend) {
     get_conversation_sessions: () => [],
     get_dictionary_entries: () => [],
     get_grammar_topics: () => [],
+    fetch_model_catalog: () => ({}),
     ...commands,
   };
   const answer = async (command: string, args: Args = {}) => (command in all ? all[command](args) : null);
