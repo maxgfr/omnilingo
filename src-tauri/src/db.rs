@@ -141,3 +141,38 @@ fn get_schema_version(conn: &Connection) -> i64 {
     )
     .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Written by SQLite 3.45.0, the version bundled up to 2.17.3, with that release's schema.
+    const SAVED_BY_2_17_3: &[u8] = include_bytes!("../tests/fixtures/omnilingo-2.17.3.sqlite");
+
+    #[test]
+    fn opens_a_database_saved_by_an_earlier_version() {
+        let dir = std::env::temp_dir().join(format!("omnilingo-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("omnilingo.db"), SAVED_BY_2_17_3).unwrap();
+
+        // Twice: the first run migrates the file, the second reads what the first left.
+        for _ in 0..2 {
+            let conn = init_database(&dir).unwrap();
+            let text = |sql: &str| {
+                conn.query_row(sql, [], |row| row.get::<_, String>(0))
+                    .unwrap()
+            };
+            assert_eq!(text("PRAGMA integrity_check"), "ok");
+            assert_eq!(get_schema_version(&conn), 11);
+            assert_eq!(text("SELECT ai_model FROM settings"), "example-model");
+            assert_eq!(text("SELECT target_name FROM language_pairs"), "French");
+            assert_eq!(text("SELECT content FROM chat_messages"), "Wie heißt du? Ça va.");
+            assert_eq!(
+                text("SELECT content FROM dictionary_entries WHERE unaccent(query) = 'strasse'"),
+                "**die Straße** : la rue"
+            );
+        }
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
