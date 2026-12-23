@@ -37,10 +37,14 @@ export function readExercises(value: unknown): Exercise[] {
     switch (item.type) {
       case "qcm": {
         const question = text(item.question);
-        const options = texts(item.options);
         const index = text(item.correctIndex);
-        if (!question || options.length < 2 || !/^\d+$/.test(index) || Number(index) >= options.length) return null;
-        return { type: "qcm", question, options, correctIndex: Number(index) };
+        // The index counts the options as they were written, those left out included.
+        const written = Array.isArray(item.options) ? item.options.map(text) : [];
+        if (!question || !/^\d+$/.test(index) || !written[Number(index)]) return null;
+        const options = written.filter(Boolean);
+        if (options.length < 2) return null;
+        const correctIndex = written.slice(0, Number(index)).filter(Boolean).length;
+        return { type: "qcm", question, options, correctIndex };
       }
       case "fill": {
         const sentence = text(item.sentence);

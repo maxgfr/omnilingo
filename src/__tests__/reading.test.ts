@@ -48,6 +48,13 @@ describe("answers of the AI", () => {
     expect(readExercises(null)).toEqual([]);
   });
 
+  it("keeps the right option right when an empty one is left out", () => {
+    const question = { type: "qcm", question: "___ Haus", options: ["", "das", "die", "der"] };
+    expect(readExercises([{ ...question, correctIndex: 1 }, { ...question, correctIndex: 0 }])).toEqual([
+      { type: "qcm", question: "___ Haus", options: ["das", "die", "der"], correctIndex: 0 },
+    ]);
+  });
+
   it("refuses a lesson without a title or an explanation", () => {
     expect(readLesson('{"title": "Perfekt"}', 1)).toBeNull();
     expect(readLesson("sorry", 1)).toBeNull();
