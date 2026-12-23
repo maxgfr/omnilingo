@@ -133,6 +133,13 @@ describe("AI cache", () => {
     expect(history).toHaveLength(1);
   });
 
+  it("addToHistory keeps words that differ by their case", async () => {
+    const { addToHistory, getSearchHistory } = await import("../lib/ai-cache");
+    addToHistory(1, "context", "Morgen");
+    addToHistory(1, "context", "morgen");
+    expect(getSearchHistory(1).map((h) => h.query)).toEqual(["morgen", "Morgen"]);
+  });
+
   it("getSearchHistory returns empty for unknown pairId", async () => {
     const { getSearchHistory } = await import("../lib/ai-cache");
     expect(getSearchHistory(999)).toEqual([]);

@@ -63,9 +63,8 @@ export function getSearchHistory(pairId: number): HistoryEntry[] {
 
 export function addToHistory(pairId: number, tool: string, query: string): void {
   const history = getSearchHistory(pairId);
-  const filtered = history.filter(
-    (h) => !(h.tool === tool && h.query.toLowerCase() === query.toLowerCase()),
-  );
+  // Case makes another word: "Morgen" is not "morgen", "Sie" is not "sie".
+  const filtered = history.filter((h) => !(h.tool === tool && h.query === query));
   filtered.unshift({ tool, query, timestamp: Date.now() });
   try {
     localStorage.setItem(`${HISTORY_KEY}-${pairId}`, JSON.stringify(filtered.slice(0, MAX_HISTORY)));
