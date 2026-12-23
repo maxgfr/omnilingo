@@ -78,7 +78,7 @@ memory/                      Markdown progression files
 
 ## Stack
 
-- **Frontend**: React 19, TypeScript 5.8, Vite 7, Tailwind CSS v4, Zustand 5, react-router-dom 7, react-i18next, lucide-react, fuse.js, zod, vitest (jsdom)
+- **Frontend**: React 19, TypeScript 6.0, Vite 8, Tailwind CSS v4, Zustand 5, react-router-dom 7, react-i18next, lucide-react, fuse.js, zod, vitest (jsdom)
 - **Backend**: Rust 2021 (MSRV 1.77.2), Tauri v2, rusqlite 0.43 (`bundled` + `functions`), reqwest 0.12 (`rustls-tls`), tokio, chrono, tauri-plugin-log, tauri-plugin-updater, tauri-plugin-process. Optional `mcp` feature gates `tauri-plugin-mcp-bridge` for E2E testing.
 - **Package manager**: bun
 - **TTS**: browser Web Speech API (used in Dictionary, no backend dependency)
