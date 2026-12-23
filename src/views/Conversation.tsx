@@ -489,6 +489,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
   // ===================== ACTIONS =====================
 
   // ---- Start preset mode ----
+  // Every start needs a pair: a conversation is saved with one, and lost without.
   const startConversation = useCallback(
     (title: string) => {
       stopStream();
@@ -506,18 +507,19 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
 
   const startPresetMode = useCallback(
     (mode: PresetMode) => {
+      if (!pairId) return;
       setChatMode(mode);
       const preset = PRESET_DEFS.find((p) => p.mode === mode);
       startConversation(preset ? t(preset.labelKey) : mode);
     },
-    [startConversation, t],
+    [pairId, startConversation, t],
   );
 
   // ---- Start scenario conversation ----
   const startBuiltinScenario = useCallback(
     async (scenarioId: string) => {
       const scenario = builtinScenarios.find((s) => s.id === scenarioId);
-      if (!scenario) return;
+      if (!scenario || !pairId) return;
 
       setSelectedBuiltinId(scenarioId);
       setSelectedCustomScenario(null);
@@ -539,7 +541,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         setWaiting(conv, false);
       }
     },
-    [builtinScenarios, buildScenarioSystemPrompt, targetName, startConversation, show, setWaiting, t],
+    [pairId, builtinScenarios, buildScenarioSystemPrompt, targetName, startConversation, show, setWaiting, t],
   );
 
   const startCustomScenario = useCallback(
@@ -949,7 +951,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                 <button
                   key={preset.mode}
                   onClick={() => startPresetMode(preset.mode)}
-                  className="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all text-center"
+                  disabled={!pairId}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all text-center disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <div className="w-10 h-10 rounded-lg bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center">
                     <Icon size={20} className="text-amber-600 dark:text-amber-400" />
@@ -973,7 +976,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
               <button
                 key={scenario.id}
                 onClick={() => startBuiltinScenario(scenario.id)}
-                className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all text-left"
+                disabled={!pairId}
+                className="flex items-start gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all text-left disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span className="text-2xl flex-shrink-0 mt-0.5">{scenario.icon}</span>
                 <div className="min-w-0">
@@ -1046,7 +1050,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             {/* Add custom scenario button */}
             <button
               onClick={() => setShowNewScenarioForm(true)}
-              className="flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:border-amber-400 dark:hover:border-amber-600 hover:text-amber-600 dark:hover:text-amber-400 transition-all"
+              disabled={!pairId}
+              className="flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:border-amber-400 dark:hover:border-amber-600 hover:text-amber-600 dark:hover:text-amber-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Plus size={18} />
               <span className="text-sm font-medium">{t("common.add")}</span>

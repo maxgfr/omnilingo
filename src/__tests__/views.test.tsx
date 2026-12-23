@@ -198,6 +198,17 @@ describe("conversation", () => {
     expect(calls("save_export")[0].content).toContain("Hallo");
   });
 
+  it("does not start without a language pair, it could not be saved", async () => {
+    useAppStore.setState({ languagePairs: [], activePairId: null });
+    open(Conversation, { get_language_pairs: () => [], ask_ai: () => "Guten Abend." });
+    fireEvent.click(screen.getByText("At the Restaurant"));
+    fireEvent.click(screen.getByText("Free conversation"));
+    fireEvent.click(screen.getByText("Add"));
+    expect(screen.getByText("Choose a scenario")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("ask_ai")).toHaveLength(0);
+  });
+
   it("is not given marks that the AI did not give", async () => {
     open(Conversation, {
       save_conversation_session: () => 7,
