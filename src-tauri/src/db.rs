@@ -58,88 +58,91 @@ pub fn normalize_for_search(s: &str) -> String {
     result
 }
 
+/// In order. Each one is applied with its version number in a single transaction.
+const MIGRATIONS: [(i64, &str); 11] = [
+    (1, include_str!("../migrations/001_initial_schema.sql")),
+    (2, include_str!("../migrations/002_ai_providers.sql")),
+    (3, include_str!("../migrations/003_favorites_and_stats.sql")),
+    (4, include_str!("../migrations/004_chat_history.sql")),
+    (5, include_str!("../migrations/005_simplification.sql")),
+    (6, include_str!("../migrations/006_custom_ai_url.sql")),
+    (7, include_str!("../migrations/007_favorite_lists.sql")),
+    (8, include_str!("../migrations/008_drop_srs.sql")),
+    (9, include_str!("../migrations/009_remove_freedict.sql")),
+    (10, include_str!("../migrations/010_dictionary_entries.sql")),
+    (11, include_str!("../migrations/011_sealed_ai_key.sql")),
+];
+
 fn run_migrations(conn: &Connection) -> Result<(), String> {
-    let current_version = get_schema_version(conn);
-
-    if current_version < 1 {
-        let migration_sql = include_str!("../migrations/001_initial_schema.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 001 failed: {}", e))?;
+    let current_version = get_schema_version(conn)?;
+    for (version, sql) in MIGRATIONS {
+        if version > current_version {
+            apply_migration(conn, version, sql)
+                .map_err(|e| format!("Migration {:03} failed: {}", version, e))?;
+        }
     }
-
-    if current_version < 2 {
-        let migration_sql = include_str!("../migrations/002_ai_providers.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 002 failed: {}", e))?;
-    }
-
-    if current_version < 3 {
-        let migration_sql = include_str!("../migrations/003_favorites_and_stats.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 003 failed: {}", e))?;
-    }
-
-    if current_version < 4 {
-        let migration_sql = include_str!("../migrations/004_chat_history.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 004 failed: {}", e))?;
-        conn.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (4)", [])
-            .map_err(|e| format!("Failed to update schema version: {}", e))?;
-    }
-
-    if current_version < 5 {
-        let migration_sql = include_str!("../migrations/005_simplification.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 005 failed: {}", e))?;
-    }
-
-    if current_version < 6 {
-        let migration_sql = include_str!("../migrations/006_custom_ai_url.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 006 failed: {}", e))?;
-        conn.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (6)", [])
-            .map_err(|e| format!("Failed to update schema version: {}", e))?;
-    }
-
-    if current_version < 7 {
-        let migration_sql = include_str!("../migrations/007_favorite_lists.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 007 failed: {}", e))?;
-    }
-
-    if current_version < 8 {
-        let migration_sql = include_str!("../migrations/008_drop_srs.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 008 failed: {}", e))?;
-    }
-
-    if current_version < 9 {
-        let migration_sql = include_str!("../migrations/009_remove_freedict.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 009 failed: {}", e))?;
-    }
-
-    if current_version < 10 {
-        let migration_sql = include_str!("../migrations/010_dictionary_entries.sql");
-        conn.execute_batch(migration_sql)
-            .map_err(|e| format!("Migration 010 failed: {}", e))?;
-    }
-
-    if current_version < 11 {
-        conn.execute_batch(include_str!("../migrations/011_sealed_ai_key.sql"))
-            .map_err(|e| format!("Migration 011 failed: {}", e))?;
-    }
-
     Ok(())
 }
 
-fn get_schema_version(conn: &Connection) -> i64 {
-    conn.query_row(
-        "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
-        [],
-        |row| row.get(0),
-    )
-    .unwrap_or(0)
+/// All or nothing: the app may be closed, or the machine switched off, at any point.
+fn apply_migration(conn: &Connection, version: i64, sql: &str) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(&without_existing_columns(&tx, sql)?)?;
+    tx.execute(
+        "INSERT OR REPLACE INTO schema_version (version) VALUES (?1)",
+        [version],
+    )?;
+    tx.commit()
+}
+
+/// Up to 2.17.7 the statements of a migration were committed one by one, so an
+/// interrupted one left some of its columns behind and the database could never be
+/// opened again. `ADD COLUMN` has no `IF NOT EXISTS`: leave out the columns already there.
+/// Every `ALTER TABLE` of the migrations is on a line of its own.
+fn without_existing_columns(conn: &Connection, sql: &str) -> rusqlite::Result<String> {
+    let mut kept = String::with_capacity(sql.len());
+    for line in sql.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if let ["ALTER", "TABLE", table, "ADD", "COLUMN", column, ..] = words[..] {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )?;
+            if exists {
+                continue;
+            }
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    Ok(kept)
+}
+
+/// 0 for a new database. A failed read is an error, not a new database.
+fn get_schema_version(conn: &Connection) -> Result<i64, String> {
+    let read = || -> rusqlite::Result<i64> {
+        let known: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Ok(0);
+        }
+        conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |row| row.get(0))
+    };
+    read().map_err(|e| format!("Failed to read the database version: {}", e))
+}
+
+/// The current schema with the same foreign key rules as the real database.
+#[cfg(test)]
+pub fn in_memory() -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    register_custom_functions(&conn).unwrap();
+    run_migrations(&conn).unwrap();
+    conn
 }
 
 #[cfg(test)]
@@ -163,7 +166,7 @@ mod tests {
                     .unwrap()
             };
             assert_eq!(text("PRAGMA integrity_check"), "ok");
-            assert_eq!(get_schema_version(&conn), 11);
+            assert_eq!(get_schema_version(&conn), Ok(11));
             assert_eq!(text("SELECT ai_model FROM settings"), "example-model");
             assert_eq!(text("SELECT target_name FROM language_pairs"), "French");
             assert_eq!(text("SELECT content FROM chat_messages"), "Wie heißt du? Ça va.");
@@ -174,5 +177,43 @@ mod tests {
         }
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn opens_a_database_whose_migration_was_interrupted() {
+        let dir = std::env::temp_dir().join(format!("omnilingo-half-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            // Closed after the first statement of migration 002.
+            let conn = Connection::open(dir.join("omnilingo.db")).unwrap();
+            conn.execute_batch(include_str!("../migrations/001_initial_schema.sql"))
+                .unwrap();
+            conn.execute_batch(
+                "ALTER TABLE settings ADD COLUMN ai_provider TEXT DEFAULT 'claude-code';
+                 UPDATE settings SET ai_provider = 'mistral';",
+            )
+            .unwrap();
+        }
+
+        let conn = init_database(&dir).unwrap();
+        let provider: String = conn
+            .query_row("SELECT ai_provider FROM settings", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(provider, "mistral");
+        assert_eq!(get_schema_version(&conn), Ok(11));
+
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_migration_that_fails_changes_nothing() {
+        let conn = in_memory();
+        let sql = "CREATE TABLE notes (id INTEGER);\nINSERT INTO missing VALUES (1);";
+        assert!(apply_migration(&conn, 12, sql).is_err());
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'notes'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(get_schema_version(&conn), Ok(11));
     }
 }

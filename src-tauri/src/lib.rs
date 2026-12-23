@@ -122,6 +122,7 @@ pub fn run() {
             commands::conversation::delete_conversation_scenario,
             commands::conversation::get_conversation_sessions,
             commands::conversation::save_conversation_session,
+            commands::conversation::update_conversation_session_messages,
             commands::conversation::delete_conversation_session,
             commands::conversation::update_conversation_session_title,
             // Global
@@ -148,22 +149,30 @@ fn log_session(
     )
     .map_err(|e| e.to_string())?;
 
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let time = chrono::Local::now().format("%H:%M").to_string();
-    let session_file = base_dir.0.join(format!("memory/sessions/{}.md", today));
-    let mut content = std::fs::read_to_string(&session_file)
-        .unwrap_or_else(|_| format!("# Session {}\n\n", today));
-    content.push_str(&format!("\n## {} — {}\n", time, session_type));
+    let now = chrono::Local::now();
+    let today = now.format("%Y-%m-%d").to_string();
+    let mut entry = format!("\n## {} — {}\n", now.format("%H:%M"), session_type);
     if let Some(obj) = session_data.as_object() {
         for (key, val) in obj {
-            content.push_str(&format!("- {} : {}\n", key, val));
+            entry.push_str(&format!("- {} : {}\n", key, val));
         }
     }
-    let _ = std::fs::write(&session_file, content);
+    let session_file = base_dir.0.join(format!("memory/sessions/{}.md", today));
+    if let Err(e) = append_to_log(&session_file, &format!("# Session {}\n\n", today), &entry) {
+        log::warn!("Could not write the session log: {}", e);
+    }
     Ok(())
 }
 
-/// Delete ALL data (progress, settings — everything except language pairs)
+/// Adds to the end of the file, never rewrites what it holds.
+fn append_to_log(path: &std::path::Path, header: &str, entry: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    let text = if file.metadata()?.len() == 0 { format!("{header}{entry}") } else { entry.to_string() };
+    file.write_all(text.as_bytes())
+}
+
+/// Delete ALL data (language pairs and progress — everything except the settings)
 #[tauri::command]
 fn delete_all_data(
     state: tauri::State<'_, DbState>,
@@ -171,20 +180,7 @@ fn delete_all_data(
 ) -> Result<String, String> {
     let db = state.db();
 
-    // Delete in FK-safe order: children before parents
-    db.execute("DELETE FROM dictionary_entries", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM grammar_progress", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM grammar_srs", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM grammar_topics", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM chat_messages", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM conversation_sessions", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM conversation_scenarios WHERE is_builtin = 0", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM daily_stats", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM errors", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM sessions", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM verbs", []).map_err(|e| e.to_string())?;
-    db.execute("UPDATE settings SET active_language_pair_id = NULL", []).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM language_pairs", []).map_err(|e| e.to_string())?;
+    commands::settings::delete_everything(&db).map_err(|e| e.to_string())?;
 
     // Reset memory files
     let memory_dir = base_dir.0.join("memory");
@@ -234,4 +230,20 @@ async fn fetch_model_catalog() -> Result<serde_json::Value, String> {
     }
 
     Ok(serde_json::Value::Object(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_to_log;
+
+    #[test]
+    fn the_session_log_keeps_what_it_cannot_read() {
+        let path = std::env::temp_dir().join(format!("omnilingo-log-{}.md", std::process::id()));
+        // Not UTF-8: saved by another editor, or cut in the middle of a letter.
+        std::fs::write(&path, b"# Session\n\xc3").unwrap();
+        append_to_log(&path, "# Header\n", "one\n").unwrap();
+        append_to_log(&path, "# Header\n", "two\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"# Session\n\xc3one\ntwo\n");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

@@ -85,17 +85,17 @@ pub fn get_language_pairs(state: State<'_, DbState>) -> Result<Vec<LanguagePair>
 
 #[tauri::command]
 pub fn set_active_language_pair(state: State<'_, DbState>, pair_id: i64) -> Result<(), String> {
-    let db = state.db();
-    db.execute("UPDATE language_pairs SET is_active = 0", [])
-        .map_err(|e| e.to_string())?;
-    db.execute("UPDATE language_pairs SET is_active = 1 WHERE id = ?1", [pair_id])
-        .map_err(|e| e.to_string())?;
-    db.execute(
+    activate_pair(&state.db(), pair_id).map_err(|e| e.to_string())
+}
+
+fn activate_pair(db: &Connection, pair_id: i64) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    tx.execute("UPDATE language_pairs SET is_active = (id = ?1)", [pair_id])?;
+    tx.execute(
         "UPDATE settings SET active_language_pair_id = ?1 WHERE id = 1",
         [pair_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    )?;
+    tx.commit()
 }
 
 #[tauri::command]
@@ -128,12 +128,17 @@ pub fn create_language_pair(
 
 #[tauri::command]
 pub fn delete_language_pair(state: State<'_, DbState>, pair_id: i64) -> Result<(), String> {
-    let db = state.db();
+    delete_pair(&state.db(), pair_id).map_err(|e| e.to_string())
+}
+
+/// The pair and everything saved for it, or nothing when one step fails.
+fn delete_pair(db: &Connection, pair_id: i64) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
     // Clear active pair reference in settings first
-    db.execute(
+    tx.execute(
         "UPDATE settings SET active_language_pair_id = NULL WHERE active_language_pair_id = ?1",
         [pair_id],
-    ).map_err(|e| e.to_string())?;
+    )?;
     // Delete all related data (manual cascade — all tables referencing language_pairs)
     for sql in &[
         "DELETE FROM dictionary_entries WHERE language_pair_id = ?1",
@@ -146,11 +151,35 @@ pub fn delete_language_pair(state: State<'_, DbState>, pair_id: i64) -> Result<(
         "DELETE FROM chat_messages WHERE language_pair_id = ?1",
         "DELETE FROM conversation_sessions WHERE language_pair_id = ?1",
         "DELETE FROM conversation_scenarios WHERE language_pair_id = ?1",
+        "DELETE FROM daily_stats WHERE language_pair_id = ?1",
         "DELETE FROM language_pairs WHERE id = ?1",
     ] {
-        db.execute(sql, [pair_id]).map_err(|e| e.to_string())?;
+        tx.execute(sql, [pair_id])?;
     }
-    Ok(())
+    tx.commit()
+}
+
+/// Everything except the settings row, or nothing when one step fails.
+pub fn delete_everything(db: &Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    // FK-safe order: children before parents. Scenarios belong to a pair, so the
+    // built-in ones go with their pair.
+    tx.execute_batch(
+        "DELETE FROM dictionary_entries;
+         DELETE FROM grammar_progress;
+         DELETE FROM grammar_srs;
+         DELETE FROM grammar_topics;
+         DELETE FROM chat_messages;
+         DELETE FROM conversation_sessions;
+         DELETE FROM conversation_scenarios;
+         DELETE FROM daily_stats;
+         DELETE FROM errors;
+         DELETE FROM sessions;
+         DELETE FROM verbs;
+         UPDATE settings SET active_language_pair_id = NULL;
+         DELETE FROM language_pairs;",
+    )?;
+    tx.commit()
 }
 
 pub fn read_settings_from_db(db: &rusqlite::Connection) -> Result<Settings, String> {
@@ -176,4 +205,62 @@ pub fn read_settings_from_db(db: &rusqlite::Connection) -> Result<Settings, Stri
         },
     )
     .map_err(|e| format!("Failed to get settings: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn count(db: &Connection, table: &str) -> i64 {
+        db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// Two pairs, each with a verb and a scenario; the first scenario is a built-in one.
+    fn fixture() -> Connection {
+        let db = crate::db::in_memory();
+        ensure_settings_exist(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO language_pairs (id, source_lang, target_lang, source_name, target_name, source_flag, target_flag)
+             VALUES (1, 'en', 'de', 'English', 'German', '', ''), (2, 'en', 'fr', 'English', 'French', '', '');
+             INSERT INTO verbs (language_pair_id, infinitive, translation, conjugations)
+             VALUES (1, 'sein', 'to be', '{}'), (2, 'avoir', 'to have', '{}');
+             INSERT INTO daily_stats (date, language_pair_id) VALUES ('2026-01-01', 1);
+             INSERT INTO conversation_scenarios (language_pair_id, name, is_builtin) VALUES (1, 'Hotel', 1), (2, 'Mine', 0);",
+        )
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn deletes_a_pair_with_all_that_belongs_to_it_and_nothing_else() {
+        let db = fixture();
+        activate_pair(&db, 1).unwrap();
+        delete_pair(&db, 1).unwrap();
+        assert_eq!(count(&db, "language_pairs"), 1);
+        assert_eq!(count(&db, "verbs"), 1);
+        assert_eq!(read_settings_from_db(&db).unwrap().active_language_pair_id, None);
+    }
+
+    #[test]
+    fn a_deletion_that_fails_removes_nothing() {
+        let db = fixture();
+        db.execute_batch(
+            "CREATE TRIGGER refuse BEFORE DELETE ON language_pairs BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+        assert!(delete_pair(&db, 1).is_err());
+        assert!(delete_everything(&db).is_err());
+        assert_eq!(count(&db, "verbs"), 2);
+        assert_eq!(count(&db, "conversation_scenarios"), 2);
+    }
+
+    #[test]
+    fn deletes_everything_even_with_a_built_in_scenario() {
+        let db = fixture();
+        delete_everything(&db).unwrap();
+        for table in ["language_pairs", "verbs", "conversation_scenarios", "daily_stats"] {
+            assert_eq!(count(&db, table), 0, "{table}");
+        }
+    }
 }
