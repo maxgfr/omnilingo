@@ -45,6 +45,9 @@ jobs:
       - name: TypeScript typecheck
         run: bun run typecheck
 
+      - name: Unit tests
+        run: bun vitest run
+
       - name: Semantic Release
         id: semantic
         uses: cycjimmy/semantic-release-action@v8
