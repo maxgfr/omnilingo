@@ -12,12 +12,13 @@ permissions:
   issues: write
   pull-requests: write
 
-# Cancel any in-flight Release run for the same ref when a new commit is
-# pushed. Tag-triggered runs and main-branch runs each get their own group
-# so a tag push never cancels an in-progress release-from-main.
+# One Release run at a time for a ref, and none is cancelled: semantic-release
+# publishes before the installers are built, so a push during the builds would
+# leave the published version without its macOS files. A newer push waits, and
+# its run covers every commit since. Tag and main runs each get their own group.
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # ─────────────────────────────────────────────
