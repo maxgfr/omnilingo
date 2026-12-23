@@ -1,3 +1,28 @@
+## [2.17.8](https://github.com/maxgfr/omnilingo/compare/v2.17.7...v2.17.8) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ai:** ask Codex for the chosen model ([ff24def](https://github.com/maxgfr/omnilingo/commit/ff24defbaf524682921ea7d0961f81cc320d163c))
+* **ai:** make Codex, custom servers and newer models answer ([63e34b9](https://github.com/maxgfr/omnilingo/commit/63e34b9b4891cd9fe5b169973aa870518cb47f3c))
+* **conjugation:** accept any form of a verb that has several ([e31fc24](https://github.com/maxgfr/omnilingo/commit/e31fc24ae689245a9ede9f5f50aa6a26d50008c9))
+* **conversation:** do not start without a language pair ([3a2b516](https://github.com/maxgfr/omnilingo/commit/3a2b5162baf8fa25f862fb0e20e18a8a2b25edc5))
+* **conversation:** give access to every saved conversation ([1043e10](https://github.com/maxgfr/omnilingo/commit/1043e10014b357d6cd927208c359957875a1abdc))
+* **conversation:** save as it goes, and never block after Stop ([da77644](https://github.com/maxgfr/omnilingo/commit/da776441b08401862445fb2778702956802f143f))
+* **corrector:** do not call faultless a text without its corrections ([e0fe6f1](https://github.com/maxgfr/omnilingo/commit/e0fe6f113c172b14ef647cebb9cfb616c0d6149f))
+* **db:** never leave the database half-written ([ef8c147](https://github.com/maxgfr/omnilingo/commit/ef8c147a28dc6cba4f2578e7a01d2888f8da0595))
+* **dictionary:** never replace a saved entry without asking ([592fef1](https://github.com/maxgfr/omnilingo/commit/592fef1a5219ecf2bd0a7b473770a566e34d6ccb))
+* **grammar:** delete a lesson completed in an earlier version ([0a445af](https://github.com/maxgfr/omnilingo/commit/0a445afac9c69e3db9f0b7545bb0ac8211c5817b))
+* **grammar:** keep a lesson when the page is left and opened again ([fc36e29](https://github.com/maxgfr/omnilingo/commit/fc36e29bb920d2877fd5db3bd7dbd1bc932b93ac))
+* **grammar:** keep the right option of a multiple choice question ([27b537d](https://github.com/maxgfr/omnilingo/commit/27b537d6395c009dc2501f1e77104c00cc261a84))
+* **mcp:** keep the optional bridge on this machine ([c8bbf01](https://github.com/maxgfr/omnilingo/commit/c8bbf01d1f5c93670684437edbead6fea206cf8f))
+* **settings:** delete everything, and say what could not be ([e19c6d1](https://github.com/maxgfr/omnilingo/commit/e19c6d15a5ba37637367cc0f61844988f9e0e3ea))
+* **settings:** never erase a saved key or a language pair by accident ([a2f6ce2](https://github.com/maxgfr/omnilingo/commit/a2f6ce2849ed8fb85f10e05b9fd0201e0445814c))
+* **study:** check what the AI answers and say when it did not ([62434d2](https://github.com/maxgfr/omnilingo/commit/62434d2e57e82c2060b69c287ea1cda9cb1f4ad7))
+* **tools:** keep recent searches that differ by their case ([c0366aa](https://github.com/maxgfr/omnilingo/commit/c0366aaaa1ef436c9fb76c8d8cd0a6158f27e38e))
+* **ui:** say that the data could not be read instead of showing an empty app ([5409c00](https://github.com/maxgfr/omnilingo/commit/5409c00a59478bfa1e8017b83a91ae8b961d13f6))
+* **update:** keep a copy of the data before an update removes it ([6d8b80e](https://github.com/maxgfr/omnilingo/commit/6d8b80e8e8f038d7332dc4e8a15d74b095f2c63d))
+
 ## [2.17.7](https://github.com/maxgfr/omnilingo/compare/v2.17.6...v2.17.7) (2026-12-23)
 
 
