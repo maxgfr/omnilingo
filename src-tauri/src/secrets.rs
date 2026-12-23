@@ -143,6 +143,19 @@ pub fn save_ai_key(
     Ok(())
 }
 
+/// The name of the device key in the credential manager, when there is one.
+pub fn key_id(db: &Connection) -> Option<String> {
+    record(db).ok().map(|(_, _, id)| id).filter(|id| !id.is_empty())
+}
+
+/// After the ciphertext is gone. The key alone opens nothing: a failure leaves no secret behind.
+pub fn forget_device_key(id: Option<String>) {
+    let Some(id) = id else { return };
+    if let Err(e) = keyring::Entry::new(SERVICE, &id).and_then(|entry| entry.delete_credential()) {
+        log::warn!("The device key stays in the credential manager: {}", e);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

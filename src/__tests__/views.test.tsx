@@ -239,6 +239,41 @@ describe("settings", () => {
     expect(key()).toBe("first-key");
   });
 
+  describe("delete everything", () => {
+    async function deleteAll(left: string[]) {
+      let deleted = false;
+      const { container } = open(Settings, {
+        get_ai_settings_cmd: () =>
+          deleted
+            ? { provider: "claude-code", api_key: "", model: "" }
+            : { provider: "openai", api_key: "a-key", model: "gpt-4o" },
+        delete_all_data: () => {
+          deleted = true;
+          return left;
+        },
+      });
+      sessionStorage.setItem("omnilingo-ai-cache-dictionary-1-Haus", "an answer");
+      useAppStore.setState({ aiCustomUrl: "https://ai.example" });
+      fireEvent.click(await screen.findByText("Delete everything"));
+      fireEvent.click(screen.getByText("Delete everything"));
+      await waitFor(() => expect(container.querySelector("select#ai-provider")).toHaveProperty("value", "claude-code"));
+    }
+
+    it("forgets the settings and the answers kept by the page too", async () => {
+      await deleteAll([]);
+      await screen.findByText("All data deleted");
+      expect(sessionStorage).toHaveLength(0);
+      expect(useAppStore.getState().aiCustomUrl).toBe("");
+      expect(useAppStore.getState().aiApiKey).toBe("");
+    });
+
+    it("says which files are left", async () => {
+      await deleteAll(["/data/memory/progress.md"]);
+      await screen.findByText(/could not be.*progress\.md/);
+      expect(screen.queryByText("All data deleted")).toBeNull();
+    });
+  });
+
   it("deletes a language pair only after a confirmation", async () => {
     backend({});
     render(<DictionaryPairSelector pairs={[pairOf(pairId)]} onChange={async () => {}} />);

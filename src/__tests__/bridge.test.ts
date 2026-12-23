@@ -282,11 +282,11 @@ describe("bridge", () => {
   // ── Maintenance ─────────────────────────────────────────────────────
   describe("maintenance", () => {
     it("deleteAllData calls invoke", async () => {
-      mockInvoke.mockResolvedValueOnce("All data deleted");
+      mockInvoke.mockResolvedValueOnce(["/data/memory/progress.md"]);
       const bridge = await getBridge();
       const result = await bridge.deleteAllData();
       expect(mockInvoke).toHaveBeenCalledWith("delete_all_data", undefined);
-      expect(result).toBe("All data deleted");
+      expect(result).toEqual(["/data/memory/progress.md"]);
     });
 
     it("fetchModelCatalog calls invoke", async () => {

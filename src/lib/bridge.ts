@@ -156,7 +156,8 @@ export const saveExport = (fileName: string, content: string) =>
 export const getUpdateCopies = () => safeInvoke<string[] | null>("get_update_copies");
 
 // Maintenance
-export const deleteAllData = () => safeInvoke<string>("delete_all_data");
+/** The files that could not be deleted: none when everything is gone. */
+export const deleteAllData = () => safeInvoke<string[]>("delete_all_data");
 
 // Model catalog
 export const fetchModelCatalog = () => safeInvoke<Record<string, string[]>>("fetch_model_catalog");

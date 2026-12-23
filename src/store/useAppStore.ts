@@ -282,6 +282,25 @@ export const useAppStore = create<AppState>()(
   ),
 );
 
+/** As on the first day, once the backend has deleted everything. */
+export function startOver() {
+  for (const storage of [localStorage, sessionStorage]) {
+    for (const key of Object.keys(storage)) {
+      if (key.startsWith("omnilingo-")) storage.removeItem(key);
+    }
+  }
+  useAppStore.setState({
+    ...NO_PAGE_STATE,
+    settings: null,
+    languagePairs: [],
+    activePairId: null,
+    aiProvider: "claude-code",
+    aiApiKey: "",
+    aiModel: "",
+    aiCustomUrl: "",
+  });
+}
+
 // ─── Derived selectors (pure functions, safe to use in components) ───
 
 export function selectActivePair(state: AppState): LanguagePair | null {

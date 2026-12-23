@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "../store/AppContext";
-import { useAppStore } from "../store/useAppStore";
+import { startOver, useAppStore } from "../store/useAppStore";
 import DictionaryPairSelector from "../components/DictionaryPairSelector";
 import ErrorNote from "../components/ui/ErrorNote";
 import UpdateCopy from "../components/ui/UpdateCopy";
@@ -292,18 +292,18 @@ export default function Settings() {
   const handleDeleteAllData = async () => {
     setDeletingAll(true);
     try {
-      const result = await bridge.deleteAllData();
-      // Clear per-feature localStorage
-      for (const key of Object.keys(localStorage)) {
-        if (key.startsWith("omnilingo-")) {
-          localStorage.removeItem(key);
-        }
-      }
-      // Reset all Zustand state (decks, caches, etc.)
-      useAppStore.getState().resetAllState();
-      showStatus(result);
+      const left = await bridge.deleteAllData();
+      startOver();
+      keysByProvider.current = {};
+      setNewCustomUrl("");
       await reloadSettings();
+      await loadAi();
       setShowDeleteAllConfirm(false);
+      if (left.length > 0) {
+        showStatus(t("settings.deleteIncomplete", { files: left.join(", ") }), "error");
+      } else {
+        showStatus(t("settings.deleteDone"));
+      }
     } catch (err) {
       showStatus(`${t("common.error")}: ${err}`, "error");
     } finally {
@@ -638,7 +638,8 @@ export default function Settings() {
       {/* ================= 4. DONNEES ================= */}
       <Section icon={Database} title={t("settings.data")} iconColor="text-gray-500 dark:text-gray-400">
         <div className="space-y-3">
-          <UpdateCopy />
+          {/* Read again once everything is deleted, the copies too. */}
+          <UpdateCopy key={String(deletingAll)} />
           {/* Delete all data */}
           {!showDeleteAllConfirm ? (
             <button

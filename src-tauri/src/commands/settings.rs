@@ -161,7 +161,7 @@ fn delete_pair(db: &Connection, pair_id: i64) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Everything except the settings row, or nothing when one step fails.
+/// Everything, with the settings and the AI key as on the first day, or nothing when one step fails.
 pub fn delete_everything(db: &Connection) -> rusqlite::Result<()> {
     let tx = db.unchecked_transaction()?;
     // FK-safe order: children before parents. Scenarios belong to a pair, so the
@@ -178,7 +178,8 @@ pub fn delete_everything(db: &Connection) -> rusqlite::Result<()> {
          DELETE FROM errors;
          DELETE FROM sessions;
          DELETE FROM verbs;
-         UPDATE settings SET active_language_pair_id = NULL;
+         DELETE FROM settings;
+         INSERT INTO settings (id) VALUES (1);
          DELETE FROM language_pairs;",
     )?;
     tx.commit()
@@ -255,6 +256,28 @@ mod tests {
         assert!(delete_everything(&db).is_err());
         assert_eq!(count(&db, "verbs"), 2);
         assert_eq!(count(&db, "conversation_scenarios"), 2);
+    }
+
+    #[test]
+    fn deletes_the_settings_and_the_ai_key_too() {
+        let db = fixture();
+        activate_pair(&db, 1).unwrap();
+        db.execute_batch(
+            "UPDATE settings SET ai_provider = 'openai', ai_model = 'a-model', dark_mode = 'dark',
+                 ai_custom_url = 'https://ai.example', ai_api_key_pqbox = x'01', ai_secret_id = 'an-id';",
+        )
+        .unwrap();
+        delete_everything(&db).unwrap();
+        let settings = read_settings_from_db(&db).unwrap();
+        assert_eq!((settings.ai_provider.as_str(), settings.ai_model.as_str()), ("claude-code", ""));
+        let left: bool = db
+            .query_row(
+                "SELECT ai_api_key_pqbox IS NOT NULL OR ai_secret_id <> '' OR ai_custom_url <> '' FROM settings",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!left);
     }
 
     #[test]

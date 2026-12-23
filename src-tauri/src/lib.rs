@@ -185,33 +185,49 @@ fn append_to_log(path: &std::path::Path, header: &str, entry: &str) -> std::io::
     file.write_all(text.as_bytes())
 }
 
-/// Delete ALL data (language pairs and progress — everything except the settings)
+/// Deletes everything: the database, the settings with the AI key, the notes and the copies
+/// kept before an update. Returns the files that could not be deleted or emptied.
 #[tauri::command]
 fn delete_all_data(
     state: tauri::State<'_, DbState>,
     base_dir: tauri::State<'_, BaseDirState>,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     let db = state.db();
 
+    let device_key = secrets::key_id(&db);
     commands::settings::delete_everything(&db).map_err(|e| e.to_string())?;
+    secrets::forget_device_key(device_key);
     // The write-ahead log still holds the deleted rows until it is emptied.
     let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 
-    // Reset memory files
-    let memory_dir = base_dir.0.join("memory");
-    let _ = std::fs::write(memory_dir.join("progress.md"), "# Omnilingo Progress\n\n");
-    let _ = std::fs::write(memory_dir.join("vocabulary.md"), "# Learned Vocabulary\n\n");
-    let _ = std::fs::write(memory_dir.join("grammar-log.md"), "# Grammar Log\n\n");
-    let _ = std::fs::write(memory_dir.join("conjugation-log.md"), "# Conjugation Log\n\n");
-    let sessions_dir = memory_dir.join("sessions");
-    if sessions_dir.exists() {
-        std::fs::remove_dir_all(&sessions_dir).map_err(|e| {
-            format!("Your data is deleted, but not the session notes in {}: {}", sessions_dir.display(), e)
-        })?;
-        let _ = std::fs::create_dir_all(&sessions_dir);
-    }
+    Ok(delete_files(&base_dir.0).iter().map(|path| path.display().to_string()).collect())
+}
 
-    Ok("All data deleted".to_string())
+/// Empties the notes, and removes the session notes and the copies of the database. Goes on
+/// after a failure, and returns what is left.
+fn delete_files(base_dir: &std::path::Path) -> Vec<PathBuf> {
+    let memory_dir = base_dir.join("memory");
+    let mut left = Vec::new();
+    for (name, title) in [
+        ("progress.md", "Omnilingo Progress"),
+        ("vocabulary.md", "Learned Vocabulary"),
+        ("grammar-log.md", "Grammar Log"),
+        ("conjugation-log.md", "Conjugation Log"),
+        ("errors.md", "Frequent Errors"),
+    ] {
+        let path = memory_dir.join(name);
+        // A note that was never written, and still cannot be, holds nothing.
+        if std::fs::write(&path, format!("# {title}\n\n")).is_err() && path.exists() {
+            left.push(path);
+        }
+    }
+    let sessions_dir = memory_dir.join("sessions");
+    if sessions_dir.exists() && std::fs::remove_dir_all(&sessions_dir).is_err() {
+        left.push(sessions_dir.clone());
+    }
+    let _ = std::fs::create_dir_all(&sessions_dir);
+    left.extend(db::copies(base_dir).into_iter().filter(|copy| std::fs::remove_file(copy).is_err()));
+    left
 }
 
 /// Fetch model catalog from models.dev
@@ -251,7 +267,26 @@ async fn fetch_model_catalog() -> Result<serde_json::Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::append_to_log;
+    use super::{append_to_log, delete_files};
+
+    #[test]
+    fn says_which_files_a_reset_leaves() {
+        let dir = std::env::temp_dir().join(format!("omnilingo-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let memory = dir.join("memory");
+        std::fs::create_dir_all(memory.join("sessions")).unwrap();
+        for file in ["memory/errors.md", "memory/sessions/2026-01-31.md", "omnilingo-before-update-2026-01-31-v7.db"] {
+            std::fs::write(dir.join(file), "mine").unwrap();
+        }
+        // Cannot be written, on any system and by any user.
+        std::fs::create_dir_all(memory.join("progress.md")).unwrap();
+
+        assert_eq!(delete_files(&dir), [memory.join("progress.md")]);
+        assert!(!std::fs::read_to_string(memory.join("errors.md")).unwrap().contains("mine"));
+        assert!(!memory.join("sessions/2026-01-31.md").exists());
+        assert!(!dir.join("omnilingo-before-update-2026-01-31-v7.db").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_session_log_keeps_what_it_cannot_read() {
