@@ -51,6 +51,7 @@ src-tauri/
     conjugation.rs   save_verb / get_verbs / delete_verb
     conversation.rs  Role-play scenarios + sessions + title updates
     dictionary.rs    save / get / delete saved dictionary entries
+    export.rs        Writes an exported conversation to the Downloads folder
     grammar.rs       Grammar lesson CRUD only (no completion / SRS tracking)
     memory.rs        memory/*.md sync
     settings.rs      get/update/create/delete language pairs + settings
@@ -66,6 +67,7 @@ src-tauri/
     008_drop_srs.sql
     009_remove_freedict.sql
     010_dictionary_entries.sql
+    011_sealed_ai_key.sql
 
 memory/                      Markdown progression files
 ```
@@ -79,7 +81,7 @@ memory/                      Markdown progression files
 ## Stack
 
 - **Frontend**: React 19, TypeScript 6.0, Vite 8, Tailwind CSS v4, Zustand 5, react-router-dom 7, react-i18next, lucide-react, fuse.js, zod, vitest (jsdom)
-- **Backend**: Rust 2021 (MSRV 1.77.2), Tauri v2, rusqlite 0.43 (`bundled` + `functions`), reqwest 0.12 (`rustls-tls`), tokio, chrono, tauri-plugin-log, tauri-plugin-updater, tauri-plugin-process. Optional `mcp` feature gates `tauri-plugin-mcp-bridge` for E2E testing.
+- **Backend**: Rust 2021 (MSRV 1.77.2), Tauri v2, rusqlite 0.43 (`bundled` + `functions`), reqwest 0.12 (`rustls-tls`), tokio, chrono, tauri-plugin-log, tauri-plugin-updater, tauri-plugin-process. Optional `mcp` feature gates `tauri-plugin-mcp-bridge` for E2E testing (this machine only, 127.0.0.1).
 - **Package manager**: bun
 - **TTS**: browser Web Speech API (used in Dictionary, no backend dependency)
 
@@ -118,11 +120,12 @@ The router handles non-streaming `ask_ai` and multi-turn `ask_ai_conversation` c
 
 ## Database
 
-`db.rs::init_database(base_dir)` opens `{base_dir}/omnilingo.db`, enables WAL mode and `foreign_keys`, registers a custom `unaccent()` SQL function (legacy — kept for any future text-normalization need), then runs the 10 ordered migrations in `migrations/`. Schema versioning lives in a `schema_version` table; migrations are applied incrementally and idempotently.
+`db.rs::init_database(base_dir)` opens `{base_dir}/omnilingo.db`, enables WAL mode and `foreign_keys`, registers a custom `unaccent()` SQL function (legacy — kept for any future text-normalization need), then runs the 11 ordered migrations in `migrations/`. Schema versioning lives in a `schema_version` table; each migration is applied with its version number in one transaction (no `BEGIN` / `COMMIT` in the files), so an interrupted one starts again.
 
 Notable migrations:
 - `008_drop_srs.sql` dropped the `srs_cards` table (the old vocabulary flashcard SRS). The `grammar_progress` and `grammar_srs` tables still exist but are no longer read or written — completion tracking and SRS scheduling were removed from the Grammar feature.
 - `009_remove_freedict.sql` dropped `dictionary_packs`, `words`, `words_fts` (+ its 3 triggers), `favorites`, `favorite_lists`, `favorite_list_items`. The Dictionary feature is now AI-only and no local word storage is needed.
+- `011_sealed_ai_key.sql` holds the AI key sealed with the system credential manager.
 - `010_dictionary_entries.sql` added `dictionary_entries`: AI dictionary results the user explicitly saves (one row per pair + query, re-saving overwrites).
 
 The active live tables are: `language_pairs`, `settings`, `grammar_topics`, `verbs`, `dictionary_entries`, `sessions`, `errors`, `chat_messages`, `conversation_scenarios`, `conversation_sessions`, `daily_stats`, `schema_version` (+ the unused `grammar_progress` / `grammar_srs`).

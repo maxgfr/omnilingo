@@ -102,9 +102,9 @@ omnilingo/
 │   └── types/                 Zod schemas + TypeScript interfaces
 ├── src-tauri/                 Rust backend
 │   ├── src/commands/          ai, chat, conjugation, conversation,
-│   │                          grammar, memory, settings
+│   │                          dictionary, export, grammar, memory, settings
 │   ├── src/db.rs              SQLite (WAL, unaccent, migrations runner)
-│   └── migrations/            001_initial_schema.sql … 009_remove_freedict.sql
+│   └── migrations/            001_initial_schema.sql … 011_sealed_ai_key.sql
 ├── memory/                    Markdown progression files
 └── .github/workflows/         build.yml, release.yml
 ```
@@ -112,7 +112,7 @@ omnilingo/
 ## Tech stack
 
 - **Frontend** — React 19, TypeScript 6.0, Vite 8, Tailwind CSS v4, Zustand 5, react-router-dom 7, react-i18next, lucide-react, fuse.js, zod, vitest (jsdom)
-- **Backend** — Rust, Tauri v2, rusqlite 0.43 (bundled, with custom functions), reqwest 0.12 (rustls-tls), tokio, chrono, tauri-plugin-log / -updater / -process. Optional `mcp` feature gates `tauri-plugin-mcp-bridge` for E2E testing.
+- **Backend** — Rust, Tauri v2, rusqlite 0.43 (bundled, with custom functions), reqwest 0.12 (rustls-tls), tokio, chrono, tauri-plugin-log / -updater / -process. Optional `mcp` feature gates `tauri-plugin-mcp-bridge` for E2E testing (this machine only, 127.0.0.1).
 - **Package manager** — bun
 
 ## CI/CD
