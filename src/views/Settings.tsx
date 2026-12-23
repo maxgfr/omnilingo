@@ -94,7 +94,7 @@ const AI_PROVIDERS: Array<{
   { value: "custom", brand: "Custom", labelKey: "custom", defaultModel: "", placeholder: "your-model-name", group: "api" },
   // Local CLI tools (no API key)
   { value: "claude-code", brand: "Claude Code", labelKey: "claude-code", defaultModel: "claude-sonnet-4-6", placeholder: "claude-sonnet-4-6, claude-haiku-4-5, claude-opus-4-6", noKey: true, group: "local" },
-  { value: "codex", brand: "Codex CLI", labelKey: "codex", defaultModel: "codex-mini-latest", placeholder: "codex-mini-latest", noKey: true, group: "local" },
+  { value: "codex", brand: "Codex CLI", labelKey: "codex", defaultModel: "", placeholder: "", noKey: true, group: "local" },
   { value: "ollama", brand: "Ollama", labelKey: "ollama", defaultModel: "", placeholder: "llama3.2, mistral, gemma3, qwen3, deepseek-r1", noKey: true, group: "local" },
   { value: "lmstudio", brand: "LM Studio", labelKey: "lmstudio", defaultModel: "", placeholder: "", noKey: true, group: "local" },
 ];
@@ -535,7 +535,11 @@ export default function Settings() {
               list="model-suggestions"
               value={newModel}
               onChange={(e) => setNewModel(e.target.value)}
-              placeholder={availableProviders.find(p => p.value === newProvider)?.placeholder || t("settings.modelNamePlaceholder")}
+              placeholder={
+                newProvider === "codex"
+                  ? t("settings.codexModelPlaceholder")
+                  : availableProviders.find(p => p.value === newProvider)?.placeholder || t("settings.modelNamePlaceholder")
+              }
               className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 px-4 py-2.5 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent font-mono"
             />
             <datalist id="model-suggestions">
@@ -602,7 +606,8 @@ export default function Settings() {
           {/* Current config info */}
           {aiSettings && (
             <div className="rounded-lg bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-600 px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
-              {t("settings.currentConfig")}: <span className="font-medium text-gray-700 dark:text-gray-300">{aiSettings.provider}</span> / <span className="font-mono text-gray-700 dark:text-gray-300">{aiSettings.model}</span>
+              {t("settings.currentConfig")}: <span className="font-medium text-gray-700 dark:text-gray-300">{aiSettings.provider}</span>
+              {aiSettings.model && <> / <span className="font-mono text-gray-700 dark:text-gray-300">{aiSettings.model}</span></>}
               {aiSettings.api_key ? ` \u2014 ${t("settings.keyConfigured")}` : ` \u2014 ${t("settings.noKey")}`}
             </div>
           )}

@@ -164,6 +164,7 @@
     "endpointUrl": "Endpoint URL",
     "modelsAvailable": "{{count}} models available",
     "modelNamePlaceholder": "model-name",
+    "codexModelPlaceholder": "Leave empty for the model set in Codex",
     "providerSuffix": {
       "anthropic": "Claude API",
       "openai": "API",

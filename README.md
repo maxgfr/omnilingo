@@ -105,7 +105,7 @@ omnilingo/
 │   ├── src/commands/          ai, chat, conjugation, conversation,
 │   │                          dictionary, export, grammar, memory, settings
 │   ├── src/db.rs              SQLite (WAL, unaccent, migrations runner)
-│   └── migrations/            001_initial_schema.sql … 011_sealed_ai_key.sql
+│   └── migrations/            001_initial_schema.sql … 012_codex_model.sql
 ├── memory/                    Markdown progression files
 └── .github/workflows/         build.yml, release.yml
 ```

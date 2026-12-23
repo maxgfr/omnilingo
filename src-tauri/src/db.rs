@@ -124,7 +124,7 @@ pub fn normalize_for_search(s: &str) -> String {
 }
 
 /// In order. Each one is applied with its version number in a single transaction.
-const MIGRATIONS: [(i64, &str); 11] = [
+const MIGRATIONS: [(i64, &str); 12] = [
     (1, include_str!("../migrations/001_initial_schema.sql")),
     (2, include_str!("../migrations/002_ai_providers.sql")),
     (3, include_str!("../migrations/003_favorites_and_stats.sql")),
@@ -136,6 +136,7 @@ const MIGRATIONS: [(i64, &str); 11] = [
     (9, include_str!("../migrations/009_remove_freedict.sql")),
     (10, include_str!("../migrations/010_dictionary_entries.sql")),
     (11, include_str!("../migrations/011_sealed_ai_key.sql")),
+    (12, include_str!("../migrations/012_codex_model.sql")),
 ];
 
 fn run_migrations(conn: &Connection) -> Result<(), String> {
@@ -234,7 +235,7 @@ mod tests {
                     .unwrap()
             };
             assert_eq!(text("PRAGMA integrity_check"), "ok");
-            assert_eq!(get_schema_version(&conn), Ok(11));
+            assert_eq!(get_schema_version(&conn), Ok(12));
             assert_eq!(text("SELECT ai_model FROM settings"), "example-model");
             assert_eq!(text("SELECT target_name FROM language_pairs"), "French");
             assert_eq!(text("SELECT content FROM chat_messages"), "Wie heißt du? Ça va.");
@@ -267,7 +268,7 @@ mod tests {
             .query_row("SELECT ai_provider FROM settings", [], |row| row.get(0))
             .unwrap();
         assert_eq!(provider, "mistral");
-        assert_eq!(get_schema_version(&conn), Ok(11));
+        assert_eq!(get_schema_version(&conn), Ok(12));
 
         drop(conn);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -298,7 +299,7 @@ mod tests {
     fn keeps_a_copy_before_an_update_that_removes_data() {
         let dir = saved_with_flashcards("copy");
         for _ in 0..2 {
-            assert_eq!(get_schema_version(&init_database(&dir).unwrap()), Ok(11));
+            assert_eq!(get_schema_version(&init_database(&dir).unwrap()), Ok(12));
         }
 
         let kept = copies(&dir);
@@ -317,6 +318,24 @@ mod tests {
         let bytes = std::fs::read(&kept[0]).unwrap();
         assert!(!bytes.windows(17).any(|part| part == b"dummy-example-key"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn forgets_the_codex_model_nobody_chose() {
+        for (provider, model, kept) in [
+            ("codex", "codex-mini-latest", ""),
+            ("codex", "a-model", "a-model"),
+            ("custom", "codex-mini-latest", "codex-mini-latest"),
+        ] {
+            let conn = Connection::open_in_memory().unwrap();
+            for (version, sql) in &MIGRATIONS[..11] {
+                apply_migration(&conn, *version, sql).unwrap();
+            }
+            conn.execute("UPDATE settings SET ai_provider = ?1, ai_model = ?2", [provider, model]).unwrap();
+            run_migrations(&conn).unwrap();
+            let left: String = conn.query_row("SELECT ai_model FROM settings", [], |row| row.get(0)).unwrap();
+            assert_eq!(left, kept, "{provider} {model}");
+        }
     }
 
     #[test]
@@ -347,6 +366,6 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'notes'", [], |row| row.get(0))
             .unwrap();
         assert_eq!(left, 0);
-        assert_eq!(get_schema_version(&conn), Ok(11));
+        assert_eq!(get_schema_version(&conn), Ok(12));
     }
 }

@@ -60,7 +60,8 @@ fn default_model(provider: &str) -> &'static str {
         "claude-cli" | "claude-code" => "claude-sonnet-4-6",
         "ollama" => "",
         "lmstudio" => "",
-        "codex" => "codex-mini-latest",
+        // The one set in Codex itself.
+        "codex" => "",
         _ => "gpt-4o-mini",
     }
 }
@@ -152,7 +153,7 @@ pub async fn call_provider(
 
     match settings.provider.as_str() {
         "claude-cli" | "claude-code" => call_claude_cli(&settings.model, &single_prompt, cwd).await,
-        "codex" => call_codex_cli(&single_prompt, cwd).await,
+        "codex" => call_codex_cli(&settings.model, &single_prompt, cwd).await,
         "ollama" => call_openai_compatible("http://localhost:11434/v1/chat/completions", settings, messages).await,
         "lmstudio" => call_openai_compatible("http://localhost:1234/v1/chat/completions", settings, messages).await,
         "anthropic" => call_anthropic(settings, messages).await,
@@ -557,18 +558,19 @@ async fn call_claude_cli(model: &str, prompt: &str, cwd: &std::path::Path) -> Re
 /// One answer on the standard output, without touching any file: the prompt holds
 /// text pasted by the user, and the working directory holds their database. That
 /// directory is not a git repository either.
-const CODEX_ARGS: [&str; 6] = [
-    "exec",
-    "--sandbox",
-    "read-only",
-    "--skip-git-repo-check",
-    "--ephemeral",
-    "--",
-];
+fn codex_args(model: &str, prompt: &str) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"].map(String::from).into();
+    if !model.trim().is_empty() {
+        args.push(format!("--model={}", model.trim()));
+    }
+    args.extend(["--".to_string(), prompt.to_string()]);
+    args
+}
 
-async fn call_codex_cli(prompt: &str, cwd: &std::path::Path) -> Result<String, String> {
+async fn call_codex_cli(model: &str, prompt: &str, cwd: &std::path::Path) -> Result<String, String> {
     let cwd = cwd.to_path_buf();
-    let prompt = prompt.to_string();
+    let args = codex_args(model, prompt);
     tauri::async_runtime::spawn_blocking(move || {
         let candidates = [
             "codex".to_string(),
@@ -579,8 +581,7 @@ async fn call_codex_cli(prompt: &str, cwd: &std::path::Path) -> Result<String, S
         let mut last_err = String::new();
         for bin in &candidates {
             match std::process::Command::new(bin)
-                .args(CODEX_ARGS)
-                .arg(&prompt)
+                .args(&args)
                 .current_dir(&cwd)
                 .output()
             {
@@ -846,5 +847,12 @@ mod tests {
         ]);
         assert_eq!(text_blocks(&content).as_deref(), Some("OK"));
         assert_eq!(text_blocks(&serde_json::json!([])), None);
+    }
+
+    #[test]
+    fn codex_is_asked_for_the_chosen_model() {
+        let end = |model: &str| codex_args(model, "-v").split_off(5);
+        assert_eq!(end("a-model"), ["--model=a-model", "--", "-v"]);
+        assert_eq!(end(default_model("codex")), ["--", "-v"]);
     }
 }

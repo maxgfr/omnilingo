@@ -251,6 +251,15 @@ describe("settings", () => {
     expect(key()).toBe("first-key");
   });
 
+  it("does not choose a model for Codex", async () => {
+    const { container } = open(Settings);
+    await screen.findByText("Save");
+    fireEvent.change(container.querySelector("select")!, { target: { value: "codex" } });
+    expect(screen.getByPlaceholderText<HTMLInputElement>("Leave empty for the model set in Codex").value).toBe("");
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(calls("set_ai_provider")).toMatchObject([{ provider: "codex", model: "" }]));
+  });
+
   describe("delete everything", () => {
     async function deleteAll(left: string[]) {
       let deleted = false;
