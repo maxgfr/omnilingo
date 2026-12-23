@@ -229,6 +229,7 @@
       "correctedVersion": "Corrected version",
       "corrections": "Corrections",
       "noErrors": "No errors found — your text is correct!",
+      "incomplete": "The AI did not explain all its corrections. Compare its version with yours.",
       "reCorrect": "Re-correct",
       "scores": {
         "excellent": "Excellent",

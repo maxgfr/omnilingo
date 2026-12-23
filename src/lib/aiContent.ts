@@ -155,21 +155,31 @@ export function readEvaluation(raw: string): Evaluation | null {
 export interface Correction {
   corrected: string;
   corrections: { wrong: string; right: string; explanation: string }[];
+  /**
+   * "faultless": no correction, and the text given back as it was written. "incomplete": the
+   * list of corrections is missing or partly unreadable, or the text was changed without one.
+   */
+  verdict: "faultless" | "corrected" | "incomplete";
   score: string;
   feedback: string;
 }
 
-export function readCorrection(raw: string): Correction | null {
+export function readCorrection(raw: string, written: string): Correction | null {
   const result = fields(parseAiJson<unknown>(raw));
   const corrected = text(result?.corrected);
   if (!result || !corrected) return null;
+  const corrections = list(result.corrections, (item) => {
+    const wrong = text(item.wrong);
+    const right = text(item.right);
+    return wrong || right ? { wrong, right, explanation: text(item.explanation) } : null;
+  });
+  const allRead = Array.isArray(result.corrections) && result.corrections.length === corrections.length;
+  const plain = (value: string) => value.normalize("NFC").replace(/\s+/g, " ").trim();
+  const unchanged = plain(corrected) === plain(written);
   return {
     corrected,
-    corrections: list(result.corrections, (item) => {
-      const wrong = text(item.wrong);
-      const right = text(item.right);
-      return wrong || right ? { wrong, right, explanation: text(item.explanation) } : null;
-    }),
+    corrections,
+    verdict: allRead && corrections.length > 0 ? "corrected" : allRead && unchanged ? "faultless" : "incomplete",
     score: text(result.score),
     feedback: text(result.feedback),
   };

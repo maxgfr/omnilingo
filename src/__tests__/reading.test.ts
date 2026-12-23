@@ -75,6 +75,15 @@ describe("answers of the AI", () => {
     });
   });
 
+  it("finds a text faultless only when the AI says so", () => {
+    const verdict = (answer: object, written: string) => readCorrection(JSON.stringify(answer), written)?.verdict;
+    expect(verdict({ corrected: "I am here." }, "I is here")).toBe("incomplete");
+    expect(verdict({ corrected: "I am here.", corrections: [] }, "I is here")).toBe("incomplete");
+    expect(verdict({ corrected: "I am here.", corrections: ["is"] }, "I am here.")).toBe("incomplete");
+    expect(verdict({ corrected: "I am here.", corrections: [{ wrong: "is", right: "am" }] }, "I is here")).toBe("corrected");
+    expect(verdict({ corrected: "I am here.", corrections: [] }, " I am\nhere. ")).toBe("faultless");
+  });
+
   it("never makes a mark up", () => {
     expect(readEvaluation('{"fluency": 4, "grammar": "3/5", "vocabulary": 2.4, "summary": "Good"}')).toEqual({
       fluency: 4, grammar: 3, vocabulary: 2, corrections: [], summary: "Good",
@@ -90,7 +99,7 @@ describe("answers of the AI", () => {
       antonyms: [],
     });
     expect(readSynonyms('{"synonyms": []}')).toBeNull();
-    expect(readCorrection('{"corrections": []}')).toBeNull();
+    expect(readCorrection('{"corrections": []}', "")).toBeNull();
     expect(readMinedSentences('[{"sentence": "Ich gehe.", "keyWords": [null, {"word": "gehen"}]}]')).toEqual([
       { sentence: "Ich gehe.", translation: "", keyWords: [{ word: "gehen", translation: "", level: "" }], grammar: "" },
     ]);

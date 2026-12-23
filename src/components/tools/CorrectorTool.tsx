@@ -68,7 +68,7 @@ export default function CorrectorTool({ initialWord, activePair, onInputChange }
     if (initialWord && activePair) {
       const cached = getCachedResult("corrector", initialWord, activePair.id);
       if (cached) {
-        const parsed = readCorrection(cached);
+        const parsed = readCorrection(cached, initialWord);
         if (parsed) setStructured(parsed);
         else setFallback(cached);
       }
@@ -104,7 +104,7 @@ ${enriched}
 Text: ${input.trim()}`;
       addToHistory(activePair.id, "corrector", input.trim());
       const response = await cachedAskAi("corrector", input.trim(), activePair.id, prompt);
-      const parsed = readCorrection(response);
+      const parsed = readCorrection(response, input);
       if (parsed) {
         setStructured(parsed);
       } else { setFallback(response); }
@@ -206,7 +206,10 @@ Text: ${input.trim()}`;
               </div>
             </div>
           )}
-          {structured.corrections.length === 0 && (
+          {structured.verdict === "incomplete" && (
+            <div role="status" className="flex items-center gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800"><AlertTriangle size={20} className="text-amber-600 dark:text-amber-400 flex-shrink-0" /><span className="text-sm text-amber-800 dark:text-amber-300">{t("tools.corrector.incomplete")}</span></div>
+          )}
+          {structured.verdict === "faultless" && (
             <div className="flex items-center gap-3 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800"><CheckCircle size={20} className="text-emerald-600 dark:text-emerald-400" /><span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{t("tools.corrector.noErrors")}</span></div>
           )}
           {structured.feedback && (

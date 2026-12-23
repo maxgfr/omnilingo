@@ -9,6 +9,7 @@ import { useAppStore } from "../store/useAppStore";
 import DictionaryPairSelector from "../components/DictionaryPairSelector";
 import Layout from "../components/Layout";
 import Conversation from "../views/Conversation";
+import Corrector from "../views/Corrector";
 import Dictionary from "../views/Dictionary";
 import Grammar from "../views/Grammar";
 import Settings from "../views/Settings";
@@ -351,6 +352,17 @@ describe("dictionary entries that could not be read", () => {
     fireEvent.click(await screen.findByText("Save"));
     fireEvent.click(await screen.findByText("Replace it with this one"));
     await waitFor(() => expect(calls("save_dictionary_entry").map((call) => call.replace)).toEqual([false, true]));
+  });
+});
+
+describe("corrector", () => {
+  it("does not call faultless a text whose corrections are missing", async () => {
+    open(Corrector, { ask_ai: () => '{"corrected": "I am here."}' });
+    type("Write a sentence to correct...", "I is here");
+    fireEvent.click(screen.getByText("Correct"));
+    await screen.findByText("I am here.");
+    await screen.findByText(/did not explain all its corrections/);
+    expect(screen.queryByText(/No errors found/)).toBeNull();
   });
 });
 
