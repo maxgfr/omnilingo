@@ -26,6 +26,7 @@ vi.mock("../lib/bridge", () => ({
   updateSetting: vi.fn().mockResolvedValue(undefined),
   getAiSettings: vi.fn().mockResolvedValue({ provider: "claude-code", api_key: "", model: "" }),
   getGrammarTopics: vi.fn().mockResolvedValue([]),
+  getUpdateCopies: vi.fn().mockResolvedValue([]),
 }));
 
 // Mock i18n

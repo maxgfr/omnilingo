@@ -8,6 +8,9 @@ column only in the transaction that commits the ciphertext. The UI no longer
 persists the credential in localStorage; it preserves older UI state until a
 backend migration succeeds.
 
+The copy of the database kept before an update that removes data
+(`omnilingo-before-update-*.db`) is written without the credential.
+
 Previously exported SQLite databases or browser profiles may still contain the
 old cleartext. Rotate credentials used in older versions. Only transport
 protocols use platform TLS.

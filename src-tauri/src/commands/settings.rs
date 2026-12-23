@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::DbState;
 
@@ -32,7 +32,9 @@ pub struct LanguagePair {
 }
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, DbState>) -> Result<Settings, String> {
+pub fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    crate::open_data(&app)?;
+    let state = app.state::<DbState>();
     let db = state.db();
     read_settings_from_db(&db)
 }

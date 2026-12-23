@@ -318,6 +318,18 @@ describe("start", () => {
     await waitFor(() => expect(screen.queryByText(/database is locked/)).toBeNull());
   });
 
+  it("says where the data removed by an update is kept, until it is closed", async () => {
+    const path = "/data/omnilingo-before-update-2026-01-31-v7.db";
+    const first = open(Layout, { get_update_copies: () => [path] });
+    await screen.findByText(path);
+    fireEvent.click(screen.getByText("Close"));
+    expect(screen.queryByText(path)).toBeNull();
+    first.unmount();
+    open(Layout, { get_update_copies: () => [path] });
+    await waitFor(() => expect(calls("get_update_copies")).toHaveLength(2));
+    expect(screen.queryByText(path)).toBeNull();
+  });
+
   it("tells the backend which language pair is shown when it does not know it", async () => {
     open(Layout, {
       get_settings: () => ({ active_language_pair_id: null, dark_mode: "light", ai_provider: "claude-code", ai_model: "" }),

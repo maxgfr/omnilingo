@@ -207,7 +207,8 @@
     "name": "Omnilingo",
     "crashed": "This page stopped working",
     "crashedHint": "What you saved is not affected.",
-    "reopen": "Open it again"
+    "reopen": "Open it again",
+    "updateCopy": "An update removed the flashcards, the favorites and the downloaded dictionaries. A complete copy of your data from before that update, without the AI key, is kept in this SQLite file:"
   },
   "commandPalette": {
     "placeholder": "Search or navigate...",

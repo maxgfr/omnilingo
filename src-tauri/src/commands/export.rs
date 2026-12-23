@@ -1,6 +1,8 @@
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
+
+use crate::BaseDirState;
 
 /// Write a text file the user asked for into their downloads folder and return its
 /// path. The macOS webview cancels the downloads a page starts by itself.
@@ -10,6 +12,12 @@ pub fn save_export(app: AppHandle, file_name: String, content: String) -> Result
     write_new_file(&dir, &file_name, &content)
         .map(|path| path.display().to_string())
         .map_err(|e| format!("Could not write to {}: {}", dir.display(), e))
+}
+
+/// The copies of the database kept before the updates that removed data.
+#[tauri::command]
+pub fn get_update_copies(base_dir: State<'_, BaseDirState>) -> Vec<String> {
+    crate::db::copies(&base_dir.0).iter().map(|path| path.display().to_string()).collect()
 }
 
 /// Never replaces a file: "name.md", then "name (2).md"…

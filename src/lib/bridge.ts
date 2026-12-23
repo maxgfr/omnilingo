@@ -151,6 +151,9 @@ export const logSession = (pairId: number, sessionType: string, sessionData: Rec
 export const saveExport = (fileName: string, content: string) =>
   safeInvoke<string>("save_export", { fileName, content });
 
+// Copies of the database kept before the updates that removed data
+export const getUpdateCopies = () => safeInvoke<string[] | null>("get_update_copies");
+
 // Maintenance
 export const deleteAllData = () => safeInvoke<string>("delete_all_data");
 

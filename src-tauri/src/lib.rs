@@ -16,6 +16,18 @@ impl DbState {
     }
 }
 
+/// Opens the database, once. `get_settings` asks again after a failure, which the app shows
+/// with a button to try again: closing without a word would look like the data is lost.
+pub fn open_data(app: &tauri::AppHandle) -> Result<(), String> {
+    if app.try_state::<DbState>().is_some() {
+        return Ok(());
+    }
+    let conn = db::init_database(&app.state::<BaseDirState>().0)?;
+    commands::settings::ensure_settings_exist(&conn).ok();
+    app.manage(DbState(Mutex::new(conn)));
+    Ok(())
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_process::init());
@@ -72,11 +84,10 @@ pub fn run() {
             let _ = std::fs::create_dir_all(base_dir.join("memory/sessions"));
             let _ = std::fs::create_dir_all(base_dir.join("exercises"));
 
-            let conn = db::init_database(&base_dir).expect("Failed to init DB");
-            commands::settings::ensure_settings_exist(&conn).ok();
-
-            app.manage(DbState(Mutex::new(conn)));
             app.manage(BaseDirState(base_dir));
+            if let Err(e) = open_data(app.handle()) {
+                log::error!("The database could not be opened: {}", e);
+            }
 
             Ok(())
         })
@@ -127,6 +138,7 @@ pub fn run() {
             commands::conversation::update_conversation_session_title,
             // Global
             commands::export::save_export,
+            commands::export::get_update_copies,
             log_session,
             delete_all_data,
             fetch_model_catalog,

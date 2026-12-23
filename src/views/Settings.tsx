@@ -21,6 +21,7 @@ import { useApp } from "../store/AppContext";
 import { useAppStore } from "../store/useAppStore";
 import DictionaryPairSelector from "../components/DictionaryPairSelector";
 import ErrorNote from "../components/ui/ErrorNote";
+import UpdateCopy from "../components/ui/UpdateCopy";
 import * as bridge from "../lib/bridge";
 import type { AiSettings } from "../types";
 
@@ -637,6 +638,7 @@ export default function Settings() {
       {/* ================= 4. DONNEES ================= */}
       <Section icon={Database} title={t("settings.data")} iconColor="text-gray-500 dark:text-gray-400">
         <div className="space-y-3">
+          <UpdateCopy />
           {/* Delete all data */}
           {!showDeleteAllConfirm ? (
             <button

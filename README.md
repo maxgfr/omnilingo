@@ -14,6 +14,7 @@ Built with [Tauri v2](https://tauri.app), React 19 and TypeScript.
 - **80+ languages** — pick any source/target combination from a curated list covering >95% of the world's spoken languages. Pairs are created instantly with no download.
 - **Command palette** — fast navigation with `Cmd/Ctrl + K`.
 - **Local-first** — everything is stored in a local SQLite database. AI calls go directly from your machine to the provider you configure; there is no Omnilingo backend.
+- **Nothing dropped without a copy** — before an update that removes stored data, the whole database is copied next to it (`omnilingo-before-update-*.db`). If the copy cannot be written, the update changes nothing and says why.
 - **Multi-pair** — add and switch between language pairs from Settings or the sidebar.
 - **Text-to-speech** — pronunciation playback in Dictionary via the browser Web Speech API.
 - **Dark mode** — full dark theme with system / light / dark toggle.
