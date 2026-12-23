@@ -221,6 +221,7 @@ describe("useAppStore — selectors", () => {
     settings: null,
     languagePairs: BASE_PAIRS,
     loading: false,
+    loadError: null,
     activePairId: 1,
     aiProvider: "claude-code",
     aiApiKey: "",

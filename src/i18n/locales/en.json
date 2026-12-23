@@ -21,7 +21,22 @@
     "example": "Example",
     "edit": "Edit",
     "all": "All",
-    "history": "History"
+    "history": "History",
+    "loadFailed": "Your saved data could not be loaded",
+    "saveFailed": "This could not be saved",
+    "deleteFailed": "This could not be deleted",
+    "retry": "Try again",
+    "close": "Close",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "The text could not be copied",
+    "send": "Send",
+    "openMenu": "Open the menu",
+    "closeMenu": "Close the menu",
+    "languagePair": "Language pair",
+    "aiFailed": "The AI did not answer",
+    "aiUnreadable": "The AI's answer could not be read. Try again.",
+    "saved": "Saved"
   },
   "nav": {
     "grammar": "Grammar",
@@ -84,7 +99,8 @@
     "tryAgain": "Try again",
     "savedVerbs": "Saved verbs",
     "noSavedVerbs": "No saved verbs yet. Generate one above and save it to find it here.",
-    "deleteVerbConfirm": "Delete this verb?"
+    "deleteVerbConfirm": "Delete this verb?",
+    "checkAccents": "Check the accents: {{answer}}"
   },
   "dictionary": {
     "title": "Dictionary",
@@ -106,7 +122,9 @@
     "createPair": "Create pair",
     "creating": "Creating…",
     "pairExists": "This language pair already exists.",
-    "noLanguageMatch": "No language matches"
+    "noLanguageMatch": "No language matches",
+    "pronounce": "Pronounce",
+    "deletePairWarning": "Delete {{pair}} and everything saved with it: words, lessons, verbs and conversations? This cannot be undone."
   },
   "chat": {
     "title": "AI Chat",
@@ -179,10 +197,17 @@
     "testConnection": "Test connection",
     "testingConnection": "Testing...",
     "connectionSuccess": "Connection successful!",
-    "connectionFailed": "Connection failed"
+    "connectionFailed": "Connection failed",
+    "keyUnreadable": "The saved API key could not be read. Unlock your computer's credential manager and try again, or remove the key to enter it again.",
+    "forgetKey": "Remove the saved key",
+    "showKey": "Show the API key",
+    "hideKey": "Hide the API key"
   },
   "app": {
-    "name": "Omnilingo"
+    "name": "Omnilingo",
+    "crashed": "This page stopped working",
+    "crashedHint": "What you saved is not affected.",
+    "reopen": "Open it again"
   },
   "commandPalette": {
     "placeholder": "Search or navigate...",
@@ -258,6 +283,12 @@
     "history": "History",
     "scenarioNamePlaceholder": "Scenario name",
     "scenarioDescPlaceholder": "Short description",
-    "scenarioPromptPlaceholder": "System prompt (instructions for the AI)"
+    "scenarioPromptPlaceholder": "System prompt (instructions for the AI)",
+    "exported": "Saved to {{path}}",
+    "exportFailed": "The conversation could not be exported",
+    "evaluationFailed": "The evaluation could not be read. Try again.",
+    "deleteSessionConfirm": "Delete this conversation?",
+    "deleteScenarioConfirm": "Delete this scenario?",
+    "scenarioIcon": "Icon"
   }
 }

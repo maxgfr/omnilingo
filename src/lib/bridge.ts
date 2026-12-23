@@ -136,6 +136,8 @@ export const getConversationSessions = (pairId: number, limit?: number) =>
   invokeAndParseArray("get_conversation_sessions", ConversationSessionSchema, { pairId, limit: limit ?? null });
 export const saveConversationSession = (pairId: number, scenarioId: number | null, mode: string, title: string, messages: string) =>
   safeInvoke<number>("save_conversation_session", { pairId, scenarioId, mode, title, messages });
+export const updateConversationSessionMessages = (sessionId: number, messages: string) =>
+  safeInvoke<void>("update_conversation_session_messages", { sessionId, messages });
 export const deleteConversationSession = (sessionId: number) =>
   safeInvoke<void>("delete_conversation_session", { sessionId });
 export const updateConversationSessionTitle = (sessionId: number, title: string) =>
@@ -144,6 +146,10 @@ export const updateConversationSessionTitle = (sessionId: number, title: string)
 // Session
 export const logSession = (pairId: number, sessionType: string, sessionData: Record<string, unknown>) =>
   safeInvoke<void>("log_session", { pairId, sessionType, sessionData });
+
+// Export: returns the path of the file written
+export const saveExport = (fileName: string, content: string) =>
+  safeInvoke<string>("save_export", { fileName, content });
 
 // Maintenance
 export const deleteAllData = () => safeInvoke<string>("delete_all_data");

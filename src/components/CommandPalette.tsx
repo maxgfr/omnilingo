@@ -6,6 +6,8 @@ import {
   Search, BookOpen, BookText, Languages, MessageSquare,
   RefreshCw, SpellCheck, ArrowRightLeft, FileSearch, Settings,
 } from "lucide-react";
+import { useDialog } from "../lib/useDialog";
+import { isSubmitEnter } from "../lib/keyboard";
 
 interface CommandItem {
   id: string;
@@ -21,7 +23,9 @@ export default function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDialog(dialogRef, open, close);
 
   const commands: CommandItem[] = useMemo(() => [
     { id: "dictionary", label: t("nav.dictionary"), icon: BookOpen, action: () => navigate("/dictionary"), keywords: "words search find dictionnaire" },
@@ -52,23 +56,11 @@ export default function CommandPalette() {
         setOpen(prev => !prev);
         setQuery("");
         setSelectedIndex(0);
-        return;
-      }
-      // Only handle Escape if the palette itself is open; don't hijack
-      // Escape when the user is interacting with buttons or other inputs.
-      if (e.key === "Escape" && open) {
-        setOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [open]);
+  }, []);
 
   const handleInputKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -77,7 +69,7 @@ export default function CommandPalette() {
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIndex(prev => Math.max(prev - 1, 0));
-    } else if (e.key === "Enter" && filtered[selectedIndex]) {
+    } else if (isSubmitEnter(e) && filtered[selectedIndex]) {
       e.preventDefault();
       filtered[selectedIndex].action();
       setOpen(false);
@@ -93,12 +85,13 @@ export default function CommandPalette() {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[20vh]">
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setOpen(false)} />
-      <div className="relative w-full max-w-lg mx-4 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t("commandPalette.placeholder")} className="relative w-full max-w-lg mx-4 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
         <div className="flex items-center gap-3 px-4 border-b border-gray-200 dark:border-gray-700">
           <Search size={18} className="text-gray-400 flex-shrink-0" />
           <input
-            ref={inputRef}
+            data-autofocus
             type="text"
+            aria-label={t("commandPalette.placeholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}

@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import * as bridge from "../lib/bridge";
-import type { Settings, LanguagePair, AiSettings } from "../types";
+import type { Evaluation } from "../lib/aiContent";
+import type { Settings, LanguagePair, AiSettings, ConversationScenario, ConversationSession } from "../types";
 
 // ─── View cache types (session-scoped, NOT persisted) ────────────────
 interface DictionaryCache {
@@ -26,10 +27,27 @@ interface ConjugationCache {
   view: string;
 }
 
+/** A conversation being saved as it goes. One object per conversation, shared by reference. */
+export interface SavedConversation {
+  /** Row in the history, null until the first exchange is written. */
+  id: number | null;
+  /** The last write, so that two of them never cross. */
+  saving: Promise<void>;
+  /** An answer of the AI is on its way. */
+  waiting: boolean;
+}
+
 interface ConversationCache {
   screen: string;
   chatMode: string | null;
-  messages: Array<{ role: string; content: string }>;
+  messages: Array<{ role: string; content: string; failed?: boolean }>;
+  saved?: SavedConversation;
+  sessionTitle?: string;
+  builtinId?: string | null;
+  customScenario?: ConversationScenario | null;
+  userExchanges?: number;
+  evaluation?: Evaluation | null;
+  viewingSession?: ConversationSession | null;
 }
 
 // ─── State shape ─────────────────────────────────────────────────────
@@ -38,6 +56,8 @@ export interface AppState {
   settings: Settings | null;
   languagePairs: LanguagePair[];
   loading: boolean;
+  /** Why the saved data could not be read, null when it was. */
+  loadError: string | null;
 
   // Active language pair (single, global)
   activePairId: number | null;
@@ -77,6 +97,15 @@ export interface AppState {
   resetAllState: () => void;
 }
 
+const NO_PAGE_STATE = {
+  dictionaryCache: null,
+  grammarCache: null,
+  conjugationCache: null,
+  conversationCache: null,
+  toolInputCache: {},
+  toolResultCache: {},
+};
+
 const STORE_NAME = "omnilingo-app-store";
 
 // The backend is authoritative and migrates its old SQLite credential before returning it.
@@ -109,6 +138,7 @@ export const useAppStore = create<AppState>()(
       settings: null,
       languagePairs: [],
       loading: true,
+      loadError: null,
       activePairId: null,
       aiProvider: "claude-code",
       aiApiKey: "",
@@ -134,15 +164,18 @@ export const useAppStore = create<AppState>()(
           } catch { /* ignore */ }
 
           set((state) => {
-            const activePairId = state.activePairId && pairs.some((p) => p.id === state.activePairId)
-              ? state.activePairId
-              : pairs[0]?.id ?? null;
+            const known = (id: number | null) => (pairs.some((p) => p.id === id) ? id : null);
+            const activePairId =
+              known(state.activePairId) ?? known(s.active_language_pair_id) ?? pairs[0]?.id ?? null;
 
             return {
               settings: s,
               languagePairs: pairs,
               loading: false,
+              loadError: null,
               activePairId,
+              // The pair shown was deleted: what its pages held must not be saved with another.
+              ...(state.activePairId !== null && activePairId !== state.activePairId ? NO_PAGE_STATE : {}),
               ...(ai ? {
                 aiProvider: ai.provider,
                 aiModel: ai.model,
@@ -150,9 +183,15 @@ export const useAppStore = create<AppState>()(
               } : {}),
             };
           });
+          // The backend names this pair in every request to the AI: after the first pair
+          // is created, or the active one deleted, it does not know which one is shown.
+          const shown = get().activePairId;
+          if (shown !== null && shown !== s.active_language_pair_id) {
+            bridge.setActiveLanguagePair(shown).catch(console.error);
+          }
         } catch (err) {
           console.error("Failed to load settings:", err);
-          set({ loading: false });
+          set({ loading: false, loadError: err instanceof Error ? err.message : String(err) });
         }
       },
 
@@ -165,12 +204,7 @@ export const useAppStore = create<AppState>()(
         set({
           activePairId: pairId,
           // Invalidate all view caches on pair switch
-          dictionaryCache: null,
-          grammarCache: null,
-          conjugationCache: null,
-          conversationCache: null,
-          toolInputCache: {},
-          toolResultCache: {},
+          ...NO_PAGE_STATE,
         });
         bridge.setActiveLanguagePair(pairId).catch(console.error);
       },
@@ -199,15 +233,7 @@ export const useAppStore = create<AppState>()(
       },
 
       // ── Global reset ───────────────────────────────────────────────
-      resetAllState: () =>
-        set({
-          dictionaryCache: null,
-          grammarCache: null,
-          conjugationCache: null,
-          conversationCache: null,
-          toolInputCache: {},
-          toolResultCache: {},
-        }),
+      resetAllState: () => set(NO_PAGE_STATE),
 
       // ── View cache actions ─────────────────────────────────────────
       setDictionaryCache: (cache) => set({ dictionaryCache: cache }),
@@ -272,5 +298,7 @@ export function selectIsAiConfigured(state: AppState): boolean {
   if (!aiProvider) return false;
   const localProviders = ["claude-code", "ollama", "lmstudio", "codex"];
   if (localProviders.includes(aiProvider)) return true;
+  // A server of one's own may not ask for a key.
+  if (aiProvider === "custom" && state.aiCustomUrl) return true;
   return Boolean(state.aiApiKey);
 }
