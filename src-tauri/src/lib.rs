@@ -217,7 +217,7 @@ async fn fetch_model_catalog() -> Result<serde_json::Value, String> {
 
     let catalog: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
 
-    let providers = ["anthropic", "openai", "mistral", "google-ai-studio"];
+    let providers = ["anthropic", "openai", "mistral", "google"];
     let mut result = serde_json::Map::new();
 
     for provider in &providers {

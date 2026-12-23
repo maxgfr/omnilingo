@@ -339,15 +339,17 @@ pub async fn generate_vocabulary(
     // Extract JSON array from response (AI might wrap in markdown fences)
     let json_str = extract_json_array(&response)?;
     let words: Vec<serde_json::Value> = serde_json::from_str(&json_str)
-        .map_err(|e| format!("Failed to parse AI response as JSON array: {}. Response: {}", e, &response[..200.min(response.len())]))?;
+        .map_err(|e| format!("Failed to parse AI response as JSON array: {}. Response: {}", e, excerpt(&response)))?;
 
     // Insert into DB
     let db = state.db();
-    db.execute("BEGIN", []).map_err(|e| e.to_string())?;
+    // Rolled back when dropped: an early return must not leave it open, or nothing
+    // written afterwards would be saved.
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
 
     let mut inserted: i64 = 0;
     {
-        let mut stmt = db.prepare(
+        let mut stmt = tx.prepare(
             "INSERT OR IGNORE INTO words (language_pair_id, source_word, target_word, gender, level, category)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
         ).map_err(|e| e.to_string())?;
@@ -366,7 +368,7 @@ pub async fn generate_vocabulary(
         }
     }
 
-    db.execute("COMMIT", []).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(inserted)
 }
 
@@ -422,7 +424,7 @@ pub async fn generate_grammar(
 
     let json_str = extract_json_array(&response)?;
     let topics: Vec<serde_json::Value> = serde_json::from_str(&json_str)
-        .map_err(|e| format!("Failed to parse grammar JSON: {}. Response: {}", e, &response[..200.min(response.len())]))?;
+        .map_err(|e| format!("Failed to parse grammar JSON: {}. Response: {}", e, excerpt(&response)))?;
 
     let db = state.db();
 
@@ -433,11 +435,11 @@ pub async fn generate_grammar(
         |row| row.get(0),
     ).unwrap_or(0);
 
-    db.execute("BEGIN", []).map_err(|e| e.to_string())?;
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
 
     let mut inserted: i64 = 0;
     {
-        let mut stmt = db.prepare(
+        let mut stmt = tx.prepare(
             "INSERT OR IGNORE INTO grammar_topics (id, language_pair_id, level, display_order, title, title_source, explanation, key_points, examples, exercises)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ).map_err(|e| e.to_string())?;
@@ -462,11 +464,17 @@ pub async fn generate_grammar(
         }
     }
 
-    db.execute("COMMIT", []).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(inserted)
 }
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
+
+/// The beginning of a response, for an error message. Cut between two characters:
+/// the answers are rarely in plain ASCII.
+fn excerpt(text: &str) -> &str {
+    text.char_indices().nth(200).map_or(text, |(end, _)| &text[..end])
+}
 
 /// Extract a JSON array from AI response that may include markdown fences
 fn extract_json_array(response: &str) -> Result<String, String> {
@@ -506,7 +514,7 @@ fn extract_json_array(response: &str) -> Result<String, String> {
         }
     }
 
-    Err(format!("Could not extract JSON array from AI response: {}", &trimmed[..200.min(trimmed.len())]))
+    Err(format!("Could not extract JSON array from AI response: {}", excerpt(trimmed)))
 }
 
 // ─── Provider implementations ────────────────────────────────────────────────
@@ -546,6 +554,18 @@ async fn call_claude_cli(model: &str, prompt: &str, cwd: &std::path::Path) -> Re
     .map_err(|e| e.to_string())?
 }
 
+/// One answer on the standard output, without touching any file: the prompt holds
+/// text pasted by the user, and the working directory holds their database. That
+/// directory is not a git repository either.
+const CODEX_ARGS: [&str; 6] = [
+    "exec",
+    "--sandbox",
+    "read-only",
+    "--skip-git-repo-check",
+    "--ephemeral",
+    "--",
+];
+
 async fn call_codex_cli(prompt: &str, cwd: &std::path::Path) -> Result<String, String> {
     let cwd = cwd.to_path_buf();
     let prompt = prompt.to_string();
@@ -559,7 +579,7 @@ async fn call_codex_cli(prompt: &str, cwd: &std::path::Path) -> Result<String, S
         let mut last_err = String::new();
         for bin in &candidates {
             match std::process::Command::new(bin)
-                .args(["--quiet", "--approval-mode", "full-auto"])
+                .args(CODEX_ARGS)
                 .arg(&prompt)
                 .current_dir(&cwd)
                 .output()
@@ -578,6 +598,16 @@ async fn call_codex_cli(prompt: &str, cwd: &std::path::Path) -> Result<String, S
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The text of an Anthropic answer. Other blocks (a model's reasoning) may come first.
+fn text_blocks(content: &serde_json::Value) -> Option<String> {
+    let text: String = content
+        .as_array()?
+        .iter()
+        .filter_map(|block| block.get("text").and_then(|v| v.as_str()))
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 /// Anthropic Messages API (supports message arrays natively)
@@ -628,12 +658,7 @@ async fn call_anthropic(settings: &AiSettings, messages: &[ChatMessage]) -> Resu
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let content = json.get("content")
         .ok_or_else(|| format!("Anthropic response missing 'content': {}", json))?;
-    let first = content.get(0)
-        .ok_or_else(|| "Anthropic response 'content' array is empty".to_string())?;
-    first.get("text")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| format!("Anthropic response missing 'text': {}", first))
+    text_blocks(content).ok_or_else(|| format!("Anthropic response without text: {}", json))
 }
 
 /// Anthropic-compatible API at a custom URL (e.g. Z.ai GLM Coding Plan)
@@ -683,17 +708,13 @@ async fn call_anthropic_compatible(url: &str, settings: &AiSettings, messages: &
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let content = json.get("content")
         .ok_or_else(|| format!("Response missing 'content': {}", json))?;
-    let first = content.get(0)
-        .ok_or_else(|| "Response 'content' array is empty".to_string())?;
-    first.get("text")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .ok_or_else(|| format!("Response missing 'text': {}", first))
+    text_blocks(content).ok_or_else(|| format!("Response without text: {}", json))
 }
 
 /// OpenAI-compatible API (OpenAI, Mistral, Ollama, LM Studio)
 async fn call_openai_compatible(url: &str, settings: &AiSettings, messages: &[ChatMessage]) -> Result<String, String> {
-    if settings.api_key.is_empty() && !url.contains("localhost") {
+    // A custom endpoint may be a server of one's own, without a key.
+    if settings.api_key.is_empty() && matches!(settings.provider.as_str(), "openai" | "mistral") {
         return Err("API key not configured. Go to Settings.".into());
     }
     let client = shared_client();
@@ -701,11 +722,13 @@ async fn call_openai_compatible(url: &str, settings: &AiSettings, messages: &[Ch
         .map(|m| serde_json::json!({"role": m.role, "content": m.content}))
         .collect();
 
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": settings.model,
         "messages": api_messages,
-        "max_tokens": 4096
     });
+    // OpenAI refuses `max_tokens` for its reasoning models, the others only know that name.
+    let limit = if settings.provider == "openai" { "max_completion_tokens" } else { "max_tokens" };
+    body[limit] = serde_json::json!(4096);
 
     let mut req_builder = client
         .post(url)
@@ -802,4 +825,26 @@ async fn call_gemini(settings: &AiSettings, messages: &[ChatMessage]) -> Result<
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .ok_or_else(|| format!("Gemini response missing 'text': {}", first_part))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_answer_in_another_alphabet_is_an_error_not_a_panic() {
+        let answer = format!("a{}", "é".repeat(300));
+        assert!(extract_json_array(&answer).unwrap_err().ends_with('é'));
+        assert_eq!(excerpt("Übung"), "Übung");
+    }
+
+    #[test]
+    fn reads_the_text_after_a_reasoning_block() {
+        let content = serde_json::json!([
+            {"type": "thinking", "thinking": "…"},
+            {"type": "text", "text": "OK"}
+        ]);
+        assert_eq!(text_blocks(&content).as_deref(), Some("OK"));
+        assert_eq!(text_blocks(&serde_json::json!([])), None);
+    }
 }

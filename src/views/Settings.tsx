@@ -286,7 +286,7 @@ export default function Settings() {
   const providerToCatalog: Record<string, string> = {
     anthropic: "anthropic",
     openai: "openai",
-    gemini: "google-ai-studio",
+    gemini: "google",
     mistral: "mistral",
   };
   const catalogKey = providerToCatalog[newProvider];
