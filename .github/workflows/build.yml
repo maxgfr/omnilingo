@@ -93,6 +93,10 @@ jobs:
       - name: Cargo check
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
+      # Nothing else builds the optional bridge used for E2E testing.
+      - name: Cargo check (mcp feature)
+        run: cargo check --manifest-path src-tauri/Cargo.toml --features mcp
+
       - name: Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 
