@@ -389,6 +389,27 @@ describe("grammar", () => {
     }
   });
 
+  it("is still there after a visit to another page", async () => {
+    const commands = { ask_ai: () => lesson("Perfekt") };
+    const first = open(Grammar, commands);
+    await generate("Perfekt");
+    await screen.findByText("About Perfekt");
+    first.unmount();
+    open(Grammar, commands);
+    await screen.findByText("About Perfekt");
+    expect(screen.getByText("Save")).toBeTruthy();
+  });
+
+  it("opens again the saved lesson that was read", async () => {
+    const saved = { ...JSON.parse(lesson("Dativ")), id: "12", language_pair_id: pairId, display_order: 1, title_source: null };
+    const first = open(Grammar, { get_grammar_topics: () => [saved] });
+    fireEvent.click(await screen.findByText("Dativ"));
+    await screen.findByText("About Dativ");
+    first.unmount();
+    open(Grammar, { get_grammar_topics: () => [saved] });
+    await screen.findByText("About Dativ");
+  });
+
   it("says when the AI answered something that is not a lesson", async () => {
     open(Grammar, { ask_ai: () => "I cannot help with that." });
     await generate("Perfekt");

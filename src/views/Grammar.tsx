@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useState, useCallback, useMemo } from "react";
+import { type ReactElement, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Fuse from "fuse.js";
 import { useTranslation } from "react-i18next";
 import {
@@ -81,11 +81,20 @@ export default function Grammar() {
   const { activePair } = useFeaturePair("grammar");
   const isAiConfigured = useAppStore(selectIsAiConfigured);
 
-  // Restore cached state
-  const cachedState = useAppStore.getState().grammarCache;
+  // What this page showed when it was left. Read before anything else: the effects below
+  // write the state of the page over it.
+  const [cachedState] = useState(() => {
+    const cache = useAppStore.getState().grammarCache;
+    return cache && { ...cache, aiLesson: cache.aiLesson ? (JSON.parse(cache.aiLesson) as GrammarTopic) : null };
+  });
 
   const [topics, setTopics] = useState<GrammarTopic[]>([]);
-  const [selectedTopic, setSelectedTopic] = useState<GrammarTopic | null>(null);
+  const [selectedTopic, setSelectedTopic] = useState<GrammarTopic | null>(
+    cachedState?.selectedTopicId === "ai-generated" ? cachedState.aiLesson : null,
+  );
+  // The saved lesson to open again once the lessons are loaded, and the pair they are for.
+  const reopen = useRef(cachedState?.selectedTopicId ?? null);
+  const shownPair = useRef(activePair?.id);
   const [loading, setLoading] = useState(true);
   const [exerciseResults, setExerciseResults] = useState<boolean[]>([]);
   const [exercisesDone, setExercisesDone] = useState(false);
@@ -93,7 +102,7 @@ export default function Grammar() {
 
   // AI lesson generator
   const [aiTopic, setAiTopic] = useState(cachedState?.aiTopic ?? "");
-  const [aiLesson, setAiLesson] = useState<GrammarTopic | null>(null);
+  const [aiLesson, setAiLesson] = useState<GrammarTopic | null>(cachedState?.aiLesson ?? null);
   const [generatingLesson, setGeneratingLesson] = useState(false);
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -131,21 +140,14 @@ export default function Grammar() {
 
   // Load topics
   useEffect(() => {
-    const cache = useAppStore.getState().grammarCache;
-    const isRestoringCache = cache !== null;
-
-    if (!isRestoringCache) {
+    if (shownPair.current !== activePair?.id) {
       // Clear stale state from previous pair
+      shownPair.current = activePair?.id;
+      reopen.current = null;
       setSelectedTopic(null);
       setExerciseResults([]);
       setExercisesDone(false);
       setAiLesson(null);
-    } else if (cache?.aiLesson) {
-      // Restore AI-generated lesson from cache
-      try {
-        const restored = JSON.parse(cache.aiLesson) as GrammarTopic;
-        setAiLesson(restored);
-      } catch { /* ignore parse errors */ }
     }
 
     if (!activePair) {
@@ -154,18 +156,9 @@ export default function Grammar() {
     }
 
     const restoreSelected = (loadedTopics: GrammarTopic[]) => {
-      if (isRestoringCache && cache.selectedTopicId != null) {
-        if (cache.selectedTopicId === "ai-generated" && cache.aiLesson) {
-          try {
-            const restored = JSON.parse(cache.aiLesson) as GrammarTopic;
-            setSelectedTopic(restored);
-            setAiLesson(restored);
-          } catch { /* ignore */ }
-        } else {
-          const restored = loadedTopics.find((tp) => tp.id === cache.selectedTopicId);
-          if (restored) setSelectedTopic(restored);
-        }
-      }
+      const restored = loadedTopics.find((tp) => tp.id === reopen.current);
+      reopen.current = null;
+      if (restored) setSelectedTopic(restored);
     };
 
     // Use module-level cache if pair hasn't changed
