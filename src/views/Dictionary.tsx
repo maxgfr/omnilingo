@@ -62,6 +62,8 @@ export default function Dictionary() {
   // Save / delete UI state
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // The word turned out to be saved already, with another content.
+  const [conflict, setConflict] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   // Example preview translation — shown on the empty list state.
@@ -76,6 +78,9 @@ export default function Dictionary() {
     ],
   );
 
+  // False while the saved entries could not be read: "not saved yet" cannot be said then.
+  const entriesRead = useRef(false);
+
   // ── Load saved entries on pair change ────────────────────────────
   useEffect(() => {
     if (!activePair) {
@@ -85,7 +90,9 @@ export default function Dictionary() {
     }
 
     // Use module-level cache if pair hasn't changed
+    entriesRead.current = false;
     if (_entriesCache && _entriesCache.pairId === activePair.id) {
+      entriesRead.current = true;
       setEntries(_entriesCache.entries);
       setLoadingEntries(false);
       // Restore selected from zustand cache, if any
@@ -102,6 +109,7 @@ export default function Dictionary() {
       .getDictionaryEntries(activePair.id)
       .then((loaded) => {
         _entriesCache = { pairId: activePair.id, entries: loaded };
+        entriesRead.current = true;
         setEntries(loaded);
         const c = useAppStore.getState().dictionaryCache;
         if (c?.selectedId != null) {
@@ -128,6 +136,7 @@ export default function Dictionary() {
     try {
       const loaded = await bridge.getDictionaryEntries(activePair.id);
       _entriesCache = { pairId: activePair.id, entries: loaded };
+      entriesRead.current = true;
       setEntries(loaded);
       return loaded;
     } catch (err) {
@@ -196,22 +205,22 @@ Rules:
 
     // Step 1: if the user already saved this exact query, jump straight to it.
     // Same case: in German "morgen" is tomorrow and "Morgen" the morning.
-    const existing = entries.find((e) => e.query === query);
-    if (existing) {
-      setSelected(existing);
-      setAiQuery(null);
-      setAiContent(null);
-      setSaved(false);
-      setError(null);
-      return;
-    }
-
     setAiLoading(true);
+    setConflict(false);
     setError(null);
     setAiContent(null);
     setSelected(null);
     setAiQuery(query);
     setSaved(false);
+    const known = entriesRead.current ? entries : ((await refreshEntries()) ?? []);
+    const existing = known.find((e) => e.query === query);
+    if (existing) {
+      setAiLoading(false);
+      setSelected(existing);
+      setAiQuery(null);
+      return;
+    }
+
     try {
       addToHistory(activePair.id, "dictionary", query);
       const result = await cachedAskAi("dictionary", query, activePair.id, buildAiPrompt(query));
@@ -221,14 +230,16 @@ Rules:
     } finally {
       setAiLoading(false);
     }
-  }, [searchQuery, activePair, aiLoading, entries, buildAiPrompt, t]);
+  }, [searchQuery, activePair, aiLoading, entries, refreshEntries, buildAiPrompt, t]);
 
   // ── Save AI lookup to DB ──────────────────────────────────────────
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (replace = false) => {
     if (!activePair || !aiQuery || !aiContent || saving) return;
     setSaving(true);
     try {
-      const newId = await bridge.saveDictionaryEntry(activePair.id, aiQuery, aiContent);
+      const newId = await bridge.saveDictionaryEntry(activePair.id, aiQuery, aiContent, replace);
+      setConflict(newId === null);
+      if (newId === null) return;
       // Refresh list and transition to "viewing saved entry" mode
       const reloaded = await refreshEntries();
       const justSaved = reloaded?.find((e) => e.id === newId);
@@ -244,6 +255,16 @@ Rules:
       setSaving(false);
     }
   }, [activePair, aiQuery, aiContent, saving, refreshEntries, t]);
+
+  // ── Keep the entry saved before, and show it ──────────────────────
+  const openSavedEntry = useCallback(async () => {
+    const existing = (await refreshEntries())?.find((e) => e.query === aiQuery);
+    if (!existing) return;
+    setSelected(existing);
+    setAiQuery(null);
+    setAiContent(null);
+    setConflict(false);
+  }, [refreshEntries, aiQuery]);
 
   // ── Delete saved entry ────────────────────────────────────────────
   const handleDelete = useCallback(async (entryId: number) => {
@@ -271,6 +292,7 @@ Rules:
     setAiContent(null);
     setError(null);
     setSaved(false);
+    setConflict(false);
     setSearchQuery("");
   }, []);
 
@@ -380,6 +402,19 @@ Rules:
           </div>
         )}
 
+        {/* The word is already saved with another content */}
+        {conflict && isUnsaved && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/10 text-sm text-amber-800 dark:text-amber-300">
+            <p className="flex-1 min-w-48">{t("dictionary.alreadySaved")}</p>
+            <button onClick={openSavedEntry} className="font-medium underline">
+              {t("dictionary.openSaved")}
+            </button>
+            <button onClick={() => handleSave(true)} disabled={saving} className="font-medium underline">
+              {t("dictionary.replaceSaved")}
+            </button>
+          </div>
+        )}
+
         {/* Action buttons (mirrors Grammar) */}
         <div className="flex flex-wrap gap-3">
           {/* Back */}
@@ -392,9 +427,9 @@ Rules:
           </button>
 
           {/* Save (only when viewing a fresh AI lookup that isn't yet saved) */}
-          {isUnsaved && !saved && content && (
+          {isUnsaved && !saved && !conflict && content && (
             <button
-              onClick={handleSave}
+              onClick={() => handleSave()}
               disabled={saving}
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
             >

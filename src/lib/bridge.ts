@@ -88,8 +88,9 @@ export const deleteVerb = (verbId: number, pairId: number) =>
   safeInvoke<void>("delete_verb", { verbId, pairId });
 
 // Dictionary (saved AI lookups)
-export const saveDictionaryEntry = (pairId: number, query: string, content: string) =>
-  safeInvoke<number>("save_dictionary_entry", { pairId, query, content });
+/** Null when the word is already saved with another content, which stays unless `replace` is set. */
+export const saveDictionaryEntry = (pairId: number, query: string, content: string, replace = false) =>
+  safeInvoke<number | null>("save_dictionary_entry", { pairId, query, content, replace });
 export const getDictionaryEntries = (pairId: number) =>
   invokeAndParseArray("get_dictionary_entries", DictionaryEntrySchema, { pairId });
 export const deleteDictionaryEntry = (entryId: number, pairId: number) =>

@@ -273,6 +273,41 @@ describe("dictionary", () => {
   });
 });
 
+describe("dictionary entries that could not be read", () => {
+  const entry = { id: 1, language_pair_id: 1, query: "Haus", content: "the first answer", created_at: "2026-01-31 23:05:00" };
+
+  it("are read again before a word is said to be new", async () => {
+    let locked = true;
+    open(Dictionary, {
+      get_dictionary_entries: () => {
+        if (locked) throw new Error("database is locked");
+        return [entry];
+      },
+      ask_ai: () => "another answer",
+    });
+    await screen.findByText(/database is locked/);
+    locked = false;
+    fireEvent.keyDown(type("Type a word…", "Haus"), { key: "Enter" });
+    await screen.findByText("the first answer");
+    expect(calls("ask_ai").some(({ prompt }) => String(prompt).includes('looked up: "Haus"'))).toBe(false);
+  });
+
+  it("are replaced only when asked", async () => {
+    open(Dictionary, {
+      get_dictionary_entries: () => {
+        throw new Error("database is locked");
+      },
+      ask_ai: () => "another answer",
+      save_dictionary_entry: ({ replace }) => (replace ? 1 : null),
+    });
+    await screen.findByText(/database is locked/);
+    fireEvent.keyDown(type("Type a word…", "Haus"), { key: "Enter" });
+    fireEvent.click(await screen.findByText("Save"));
+    fireEvent.click(await screen.findByText("Replace it with this one"));
+    await waitFor(() => expect(calls("save_dictionary_entry").map((call) => call.replace)).toEqual([false, true]));
+  });
+});
+
 describe("grammar", () => {
   const lesson = (title: string) =>
     JSON.stringify({ title, explanation: `About ${title}`, level: "A2", key_points: [], examples: [], exercises: [] });
