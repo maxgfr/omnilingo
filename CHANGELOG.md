@@ -1,3 +1,11 @@
+## [2.17.7](https://github.com/maxgfr/omnilingo/compare/v2.17.6...v2.17.7) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** update pqbox to 1.4.2 ([954cad3](https://github.com/maxgfr/omnilingo/commit/954cad32cbcc7298536deb48d2770c56ebbaf647))
+* **deps:** update semver ([ab8fab0](https://github.com/maxgfr/omnilingo/commit/ab8fab0e28910deb2972a08c3df98bef6c82adb1))
+
 ## [2.17.6](https://github.com/maxgfr/omnilingo/compare/v2.17.5...v2.17.6) (2026-12-07)
 
 
