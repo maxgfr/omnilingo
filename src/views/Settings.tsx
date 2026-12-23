@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   Palette,
   Database,
@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { useApp } from "../store/AppContext";
 import { useAppStore } from "../store/useAppStore";
 import DictionaryPairSelector from "../components/DictionaryPairSelector";
+import ErrorNote from "../components/ui/ErrorNote";
 import * as bridge from "../lib/bridge";
 import type { AiSettings } from "../types";
 
@@ -52,14 +53,15 @@ function Section({
 // Notification toast
 // ---------------------------------------------------------------------------
 function StatusToast({ message, variant = "success", onClose }: { message: string; variant?: "success" | "error"; onClose: () => void }) {
-  useEffect(() => {
-    const t = setTimeout(onClose, 3000);
-    return () => clearTimeout(t);
-  }, [onClose]);
-
   const isError = variant === "error";
+  useEffect(() => {
+    // A failure gives its reason: leave the time to read it.
+    const t = setTimeout(onClose, isError ? 10000 : 3000);
+    return () => clearTimeout(t);
+  }, [onClose, isError]);
+
   return (
-    <div className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 ${isError ? "bg-red-600" : "bg-emerald-600"} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium animate-in slide-in-from-bottom-4`}>
+    <div role={isError ? "alert" : "status"} className={`fixed bottom-6 left-6 sm:left-auto max-w-lg break-words right-6 z-50 flex items-center gap-2 ${isError ? "bg-red-600" : "bg-emerald-600"} text-white px-4 py-3 rounded-xl shadow-lg text-sm font-medium animate-in slide-in-from-bottom-4`}>
       {isError ? <XCircle size={16} /> : <Check size={16} />}
       {message}
     </div>
@@ -96,6 +98,7 @@ const AI_PROVIDERS: Array<{
   { value: "lmstudio", brand: "LM Studio", labelKey: "lmstudio", defaultModel: "", placeholder: "", noKey: true, group: "local" },
 ];
 
+const needsKey = (provider: string) => !AI_PROVIDERS.find((p) => p.value === provider)?.noKey;
 
 // ---------------------------------------------------------------------------
 // Main component
@@ -117,7 +120,11 @@ export default function Settings() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [newModel, setNewModel] = useState("claude-sonnet-4-6");
   const [newProvider, setNewProvider] = useState("claude-code");
-  const [newCustomUrl, setNewCustomUrl] = useState("");
+  const [newCustomUrl, setNewCustomUrl] = useState(() => useAppStore.getState().aiCustomUrl);
+  // The key typed or saved for each provider: one must never be sent to another.
+  const keysByProvider = useRef<Record<string, string>>({});
+  // Why the saved configuration could not be read. Saving then would erase the key.
+  const [keyError, setKeyError] = useState<string | null>(null);
   const storeSetAiConfig = useAppStore((s) => s.setAiConfig);
   const [status, setStatus] = useState<{ message: string; variant: "success" | "error" } | null>(null);
   const [loadingData, setLoadingData] = useState(true);
@@ -128,27 +135,30 @@ export default function Settings() {
   const [modelCatalog, setModelCatalog] = useState<Record<string, string[]>>({});
   const [localTheme, setLocalTheme] = useState<string | null>(null);
 
+  const loadAi = useCallback(async () => {
+    try {
+      const ai = await bridge.getAiSettings();
+      setAiSettings(ai);
+      setNewProvider(ai.provider);
+      setNewModel(ai.model);
+      setNewApiKey(ai.api_key);
+      setKeyError(null);
+    } catch (err) {
+      const saved = useAppStore.getState().settings;
+      if (saved) {
+        setNewProvider(saved.ai_provider);
+        setNewModel(saved.ai_model);
+      }
+      setKeyError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   // Load all data on mount
   useEffect(() => {
-    const load = async () => {
-      try {
-        const ai = await bridge.getAiSettings().catch(() => null);
-        if (ai) {
-          setAiSettings(ai);
-          setNewProvider(ai.provider);
-          setNewModel(ai.model);
-          setNewApiKey(ai.api_key);
-        }
-        // Load model catalog from models.dev
-        bridge.fetchModelCatalog().then(setModelCatalog).catch(() => {});
-      } catch {
-        // silently fail
-      } finally {
-        setLoadingData(false);
-      }
-    };
-    load();
-  }, []);
+    loadAi().finally(() => setLoadingData(false));
+    // Load model catalog from models.dev
+    bridge.fetchModelCatalog().then(setModelCatalog).catch(() => {});
+  }, [loadAi]);
 
   const showStatus = useCallback((msg: string, variant: "success" | "error" = "success") => {
     setStatus({ message: msg, variant });
@@ -254,7 +264,25 @@ export default function Settings() {
     }
   };
 
+  const handleRetryKey = async () => {
+    await loadAi();
+    await reloadSettings();
+  };
+
+  const handleForgetKey = async () => {
+    try {
+      await bridge.setAiProvider(newProvider, "", newModel);
+      await handleRetryKey();
+    } catch (err) {
+      showStatus(`${t("common.error")}: ${err}`, "error");
+    }
+  };
+
   const handleProviderChange = (provider: string) => {
+    if (needsKey(newProvider)) keysByProvider.current[newProvider] = newApiKey;
+    if (needsKey(provider)) {
+      setNewApiKey(keysByProvider.current[provider] ?? (needsKey(newProvider) ? "" : newApiKey));
+    }
     setNewProvider(provider);
     const p = availableProviders.find((pr) => pr.value === provider);
     if (p) setNewModel(p.defaultModel);
@@ -398,13 +426,27 @@ export default function Settings() {
       {/* ================= 2. INTELLIGENCE ARTIFICIELLE ================= */}
       <Section icon={Zap} title={t("settings.ai")} iconColor="text-purple-500 dark:text-purple-400">
         <div className="space-y-4">
+          {keyError && (
+            <div className="space-y-2">
+              <ErrorNote
+                title={t("settings.keyUnreadable")}
+                detail={keyError}
+                action={{ label: t("common.retry"), onClick: handleRetryKey }}
+              />
+              <button onClick={handleForgetKey} className="text-sm underline text-red-700 dark:text-red-400">
+                {t("settings.forgetKey")}
+              </button>
+            </div>
+          )}
+
           {/* Provider */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+            <label htmlFor="ai-provider" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
               {t("settings.provider")}
             </label>
             <div className="relative">
               <select
+                id="ai-provider"
                 value={newProvider}
                 onChange={(e) => handleProviderChange(e.target.value)}
                 className="w-full appearance-none rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 px-4 py-2.5 pr-10 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent"
@@ -432,13 +474,15 @@ export default function Settings() {
           </div>
 
           {/* API Key */}
-          {!availableProviders.find(p => p.value === newProvider)?.noKey && (
+          {needsKey(newProvider) && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              <label htmlFor="ai-key" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
                 {t("settings.apiKey")}
               </label>
               <div className="relative">
                 <input
+                  id="ai-key"
+                  autoComplete="off"
                   type={showApiKey ? "text" : "password"}
                   value={newApiKey}
                   onChange={(e) => setNewApiKey(e.target.value)}
@@ -448,6 +492,7 @@ export default function Settings() {
                 <button
                   type="button"
                   onClick={() => setShowApiKey(!showApiKey)}
+                  aria-label={showApiKey ? t("settings.hideKey") : t("settings.showKey")}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
                 >
                   {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -459,10 +504,11 @@ export default function Settings() {
           {/* Custom provider URL */}
           {newProvider === "custom" && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              <label htmlFor="ai-url" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
                 {t("settings.endpointUrl")}
               </label>
               <input
+                id="ai-url"
                 type="url"
                 value={newCustomUrl}
                 onChange={(e) => setNewCustomUrl(e.target.value)}
@@ -474,7 +520,7 @@ export default function Settings() {
 
           {/* Model */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+            <label htmlFor="ai-model" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
               {t("settings.model")}
               {catalogModels.length > 0 && (
                 <span className="ml-2 text-xs text-gray-400 font-normal">
@@ -483,6 +529,7 @@ export default function Settings() {
               )}
             </label>
             <input
+              id="ai-model"
               type="text"
               list="model-suggestions"
               value={newModel}
@@ -498,10 +545,10 @@ export default function Settings() {
           </div>
 
           {/* Save & Test buttons */}
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               onClick={handleSaveAi}
-              disabled={savingAi}
+              disabled={savingAi || keyError !== null}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {savingAi ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
@@ -577,6 +624,7 @@ export default function Settings() {
               const current = localTheme ?? settings?.dark_mode ?? "system";
               return (
                 <button key={opt.value} onClick={() => handleSetTheme(opt.value)}
+                  aria-pressed={current === opt.value}
                   className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all ${
                     current === opt.value ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm" : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
                   }`}>{opt.label}</button>

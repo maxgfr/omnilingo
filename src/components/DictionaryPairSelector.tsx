@@ -87,6 +87,7 @@ function LanguageCombobox({ label, value, onChange, excludeCode, placeholder, no
       if (e.key === "Escape") {
         setOpen(false);
         setQuery("");
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("keydown", handler);
@@ -97,6 +98,7 @@ function LanguageCombobox({ label, value, onChange, excludeCode, placeholder, no
     onChange(code);
     setOpen(false);
     setQuery("");
+    triggerRef.current?.focus();
   };
 
   return (
@@ -109,6 +111,8 @@ function LanguageCombobox({ label, value, onChange, excludeCode, placeholder, no
         type="button"
         onClick={() => !disabled && setOpen((o) => !o)}
         disabled={disabled}
+        aria-label={`${label}: ${selected?.name ?? placeholder}`}
+        aria-expanded={open}
         className="w-full flex items-center justify-between gap-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2.5 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <span className={selected ? "" : "text-gray-400"}>
@@ -137,6 +141,7 @@ function LanguageCombobox({ label, value, onChange, excludeCode, placeholder, no
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={placeholder}
+              aria-label={placeholder}
               className="w-full pl-9 pr-3 py-2 text-sm bg-transparent text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none"
             />
           </div>
@@ -176,6 +181,7 @@ export default function DictionaryPairSelector({ pairs, onChange }: Props) {
 
   const [showAdd, setShowAdd] = useState(false);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [sourceCode, setSourceCode] = useState<string>("");
@@ -201,6 +207,7 @@ export default function DictionaryPairSelector({ pairs, onChange }: Props) {
       setError(String(err));
     } finally {
       setDeleting(null);
+      setConfirmDeleteId(null);
     }
   };
 
@@ -241,9 +248,9 @@ export default function DictionaryPairSelector({ pairs, onChange }: Props) {
           {pairs.map((pair) => (
             <div
               key={pair.id}
-              className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-700"
+              className="flex flex-wrap items-center justify-between px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-700/50 border border-gray-200 dark:border-gray-700"
             >
-              <div className="flex items-center gap-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span>{pair.source_flag}</span>
                 <span className="font-medium text-gray-900 dark:text-white">{pair.source_name}</span>
                 <span className="text-gray-400">{"\u2192"}</span>
@@ -251,8 +258,9 @@ export default function DictionaryPairSelector({ pairs, onChange }: Props) {
                 <span className="font-medium text-gray-900 dark:text-white">{pair.target_name}</span>
               </div>
               <button
-                onClick={() => handleDelete(pair.id)}
+                onClick={() => setConfirmDeleteId(pair.id)}
                 disabled={deleting === pair.id}
+                aria-label={`${t("dictionary.deletePair")}: ${pair.source_name} \u2192 ${pair.target_name}`}
                 className="p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-50"
                 title={t("dictionary.deletePair")}
               >
@@ -262,6 +270,29 @@ export default function DictionaryPairSelector({ pairs, onChange }: Props) {
                   <Trash2 size={14} />
                 )}
               </button>
+              {confirmDeleteId === pair.id && (
+                <div className="w-full mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 space-y-2">
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {t("dictionary.deletePairWarning", { pair: `${pair.source_name} \u2192 ${pair.target_name}` })}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => handleDelete(pair.id)}
+                      disabled={deleting === pair.id}
+                      className="px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium transition-colors disabled:opacity-50"
+                    >
+                      {t("common.delete")}
+                    </button>
+                    <button
+                      autoFocus
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 text-xs font-medium transition-colors"
+                    >
+                      {t("common.cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
         </div>
