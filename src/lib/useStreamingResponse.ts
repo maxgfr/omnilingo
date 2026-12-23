@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
 /**
  * Progressive display hook for AI responses.
@@ -7,36 +7,44 @@ import { useState, useCallback, useRef } from "react";
  */
 export function useStreamingResponse() {
   const [displayedText, setDisplayedText] = useState("");
-  const [fullText, setFullText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const intervalRef = useRef<number | null>(null);
+  // Hands the whole answer to the caller of the current run.
+  const finishRef = useRef<(() => void) | null>(null);
+  const runRef = useRef(0);
 
-  const stop = useCallback(() => {
-    if (intervalRef.current) {
+  /** Forget the display of the current run. Its caller still gets the whole answer. */
+  const abandon = useCallback(() => {
+    runRef.current += 1;
+    if (intervalRef.current !== null) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
+    finishRef.current?.();
+    finishRef.current = null;
+  }, []);
+
+  useEffect(() => abandon, [abandon]);
+
+  const stop = useCallback(() => {
+    abandon();
+    setDisplayedText("");
     setIsStreaming(false);
-    // Show full text immediately when stopped
-    setDisplayedText((prev) => prev || fullText);
-  }, [fullText]);
+    setIsLoading(false);
+  }, [abandon]);
 
   const streamResponse = useCallback(
-    async (fetchFn: () => Promise<string>) => {
-      // Clear previous
+    async (fetchFn: () => Promise<string>): Promise<string> => {
+      abandon();
+      const run = runRef.current;
       setDisplayedText("");
-      setFullText("");
       setIsLoading(true);
       setIsStreaming(false);
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
 
       try {
         const response = await fetchFn();
-        setFullText(response);
+        if (runRef.current !== run) return response;
         setIsLoading(false);
         setIsStreaming(true);
 
@@ -45,49 +53,24 @@ export function useStreamingResponse() {
         const charsPerTick = Math.max(3, Math.ceil(chars.length / 40)); // ~0.7 seconds total
         let idx = 0;
 
-        return new Promise<string>((resolve) => {
+        return await new Promise<string>((resolve) => {
+          finishRef.current = () => resolve(response);
           intervalRef.current = window.setInterval(() => {
             idx += charsPerTick;
-            if (idx >= chars.length) {
-              setDisplayedText(response);
-              setIsStreaming(false);
-              if (intervalRef.current) {
-                clearInterval(intervalRef.current);
-                intervalRef.current = null;
-              }
-              resolve(response);
-            } else {
-              setDisplayedText(chars.slice(0, idx).join(""));
-            }
+            if (idx >= chars.length) stop();
+            else setDisplayedText(chars.slice(0, idx).join(""));
           }, 16); // ~60fps
         });
       } catch (err) {
-        setIsLoading(false);
-        setIsStreaming(false);
+        if (runRef.current === run) {
+          setIsLoading(false);
+          setIsStreaming(false);
+        }
         throw err;
       }
     },
-    [],
+    [abandon, stop],
   );
 
-  const reset = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-    setDisplayedText("");
-    setFullText("");
-    setIsStreaming(false);
-    setIsLoading(false);
-  }, []);
-
-  return {
-    displayedText,
-    fullText,
-    isStreaming,
-    isLoading,
-    streamResponse,
-    stop,
-    reset,
-  };
+  return { displayedText, isStreaming, isLoading, streamResponse, stop };
 }

@@ -20,11 +20,16 @@ import {
   AlertTriangle,
   FileDown,
 } from "lucide-react";
+import ErrorNote from "../components/ui/ErrorNote";
 import PageHeader from "../components/ui/PageHeader";
 import { useFeaturePair } from "../lib/useFeaturePair";
-import { useAppStore, selectIsAiConfigured } from "../store/useAppStore";
+import { useAppStore, selectIsAiConfigured, type SavedConversation } from "../store/useAppStore";
 import * as bridge from "../lib/bridge";
+import { readEvaluation, type Evaluation } from "../lib/aiContent";
+import { localDay, parseDbDate } from "../lib/dates";
+import { isSubmitEnter } from "../lib/keyboard";
 import { formatMessage } from "../lib/markdown";
+import { useDialog } from "../lib/useDialog";
 import { useStreamingResponse } from "../lib/useStreamingResponse";
 import type { ConversationScenario, ConversationSession } from "../types";
 
@@ -38,14 +43,25 @@ let _convCache: { pairId: number; scenarios: ConversationScenario[]; sessions: C
 interface Message {
   role: "user" | "assistant";
   content: string;
+  /** An error shown in the chat: never saved, exported or sent to the AI. */
+  failed?: boolean;
 }
 
-interface Evaluation {
-  fluency: number;
-  grammar: number;
-  vocabulary: number;
-  corrections: string[];
-  summary: string;
+interface Notice {
+  failed: boolean;
+  title: string;
+  detail?: string;
+}
+
+const HISTORY_LENGTH = 200;
+
+function newConversationRecord(): SavedConversation {
+  return { id: null, saving: Promise.resolve(), waiting: false };
+}
+
+/** What was really said, without the errors. */
+function said(messages: Message[]): Message[] {
+  return messages.filter((m) => !m.failed);
 }
 
 type PresetMode = "correct" | "grammar" | "free" | "exercises" | "translate";
@@ -190,19 +206,26 @@ export default function Conversation() {
   const [chatMode, setChatMode] = useState<PresetMode | "scenario" | null>((cachedConv?.chatMode as PresetMode | "scenario" | null) ?? null);
   const [messages, setMessages] = useState<Message[]>((cachedConv?.messages as Message[]) ?? []);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sessionTitle, setSessionTitle] = useState("");
+  const [loading, setLoading] = useState(cachedConv?.saved?.waiting ?? false);
+  const [sessionTitle, setSessionTitle] = useState(cachedConv?.sessionTitle ?? "");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // The conversation on screen. Replaced, never changed, when another one starts: an
+  // answer that arrives late still goes to the conversation it belongs to.
+  const conversation = useRef<SavedConversation>(cachedConv?.saved ?? newConversationRecord());
 
   // ---- Scenario-specific state ----
-  const [selectedBuiltinId, setSelectedBuiltinId] = useState<string | null>(null);
-  const [selectedCustomScenario, setSelectedCustomScenario] = useState<ConversationScenario | null>(null);
-  const [userExchanges, setUserExchanges] = useState(0);
+  const [selectedBuiltinId, setSelectedBuiltinId] = useState<string | null>(cachedConv?.builtinId ?? null);
+  const [selectedCustomScenario, setSelectedCustomScenario] = useState<ConversationScenario | null>(cachedConv?.customScenario ?? null);
+  const [userExchanges, setUserExchanges] = useState(cachedConv?.userExchanges ?? 0);
 
   // ---- Evaluation state ----
-  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(cachedConv?.evaluation ?? null);
 
   // ---- View-only replay ----
-  const [viewingSession, setViewingSession] = useState<ConversationSession | null>(null);
+  const [viewingSession, setViewingSession] = useState<ConversationSession | null>(cachedConv?.viewingSession ?? null);
+
+  // ---- "scenario-3" or "session-3" while its deletion waits for a confirmation ----
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   // ---- Configurable exchange limit ----
   const [exchangeLimit] = useState(8);
@@ -219,6 +242,16 @@ export default function Conversation() {
   // ---- Refs ----
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  const [formError, setFormError] = useState<string | null>(null);
+  const closeScenarioForm = useCallback(() => {
+    setFormError(null);
+    setShowNewScenarioForm(false);
+    setEditingScenario(null);
+    setNewScenario({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
+  }, []);
+  useDialog(formRef, showNewScenarioForm, closeScenarioForm);
 
   const pairId = activePair?.id ?? 0;
   const sourceName = activePair?.source_name || "the native language";
@@ -244,17 +277,17 @@ export default function Conversation() {
     try {
       const [scenarios, sessionsData] = await Promise.all([
         bridge.getConversationScenarios(pairId),
-        bridge.getConversationSessions(pairId, 20),
+        bridge.getConversationSessions(pairId, HISTORY_LENGTH),
       ]);
       _convCache = { pairId, scenarios, sessions: sessionsData };
       setCustomScenarios(scenarios);
       setSessions(sessionsData);
     } catch (err) {
-      console.error("Failed to load conversation data:", err);
+      setNotice({ failed: true, title: t("common.loadFailed"), detail: String(err) });
     } finally {
       setHomeLoading(false);
     }
-  }, [pairId]);
+  }, [pairId, t]);
 
   // Depend on pairId only — recreating loadHomeData on every render would
   // cause repeated re-fetches.
@@ -269,8 +302,26 @@ export default function Conversation() {
       screen,
       chatMode,
       messages,
+      saved: conversation.current,
+      sessionTitle,
+      builtinId: selectedBuiltinId,
+      customScenario: selectedCustomScenario,
+      userExchanges,
+      evaluation,
+      viewingSession,
     });
-  }, [screen, chatMode, messages]);
+  }, [screen, chatMode, messages, sessionTitle, selectedBuiltinId, selectedCustomScenario, userExchanges, evaluation, viewingSession]);
+
+  // An answer can arrive after the user left this page and came back to it.
+  useEffect(
+    () =>
+      useAppStore.subscribe(({ conversationCache }) => {
+        if (conversationCache?.saved !== conversation.current) return;
+        setMessages(conversationCache.messages as Message[]);
+        setLoading(conversation.current.waiting);
+      }),
+    [],
+  );
 
   // ---- Auto-scroll ----
   useEffect(() => {
@@ -309,13 +360,13 @@ export default function Conversation() {
 
   // ---- Build scenario prompts (role-play) ----
   const buildScenarioSystemPrompt = useCallback(
-    (role: string, conversationHistory: Message[]) => {
-      const history = conversationHistory
+    (role: string, conversationHistory: Message[], customScenario: ConversationScenario | null) => {
+      const history = said(conversationHistory)
         .map((m) => `${m.role === "user" ? "Student" : role}: ${m.content}`)
         .join("\n");
 
-      const base = selectedCustomScenario
-        ? selectedCustomScenario.system_prompt
+      const base = customScenario
+        ? customScenario.system_prompt
         : `You are role-playing as a ${role} in a ${targetName} conversation practice.`;
 
       return `${base}
@@ -339,12 +390,12 @@ NEVER write corrections or grammar explanations in ${targetName}. The student do
 
 ${history ? `\nConversation so far:\n${history}` : ""}`;
     },
-    [sourceName, targetName, level, selectedCustomScenario],
+    [sourceName, targetName, level],
   );
 
   const buildEvaluationPrompt = useCallback(
     (role: string, conversationHistory: Message[]) => {
-      const history = conversationHistory
+      const history = said(conversationHistory)
         .map((m) => `${m.role === "user" ? "Student" : role}: ${m.content}`)
         .join("\n");
 
@@ -361,84 +412,106 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     [sourceName, targetName, level],
   );
 
-  // ---- Parse evaluation JSON safely ----
-  const parseEvaluation = (raw: string): Evaluation => {
-    try {
-      const jsonMatch = raw.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        return JSON.parse(jsonMatch[0]) as Evaluation;
-      }
-    } catch {
-      // fall through
-    }
-    return { fluency: 3, grammar: 3, vocabulary: 3, corrections: [], summary: raw };
-  };
-
-  // ---- Generate AI title for conversation ----
+  // ---- Generate AI title for conversation (empty when there is none) ----
   const generateTitle = useCallback(async (msgs: Message[]): Promise<string> => {
-    if (msgs.length < 2) return "Chat";
     try {
       const summary = msgs.slice(0, 4).map((m) => `${m.role}: ${m.content.slice(0, 80)}`).join("\n");
       const title = await bridge.askAi(
         `Give a short title (3-6 words, no quotes, no punctuation) in ${sourceName} for this ${targetName} learning conversation. Reply with ONLY the title, nothing else.\n\n${summary}`
       );
-      return title.replace(/^["']|["']$/g, "").trim().slice(0, 60) || "Chat";
+      return title.replace(/^["']|["']$/g, "").trim().slice(0, 60);
     } catch {
-      return "Chat";
+      return "";
     }
   }, [sourceName, targetName]);
 
-  // ---- Save session to DB ----
-  // Save synchronously with the provisional title and refresh history immediately,
-  // then upgrade the title via AI in the background. This avoids blocking the UI
-  // for 2-5 seconds while the title is generated.
-  const persistSession = useCallback(
-    async (mode: string, title: string, msgs: Message[], scenarioId: number | null = null) => {
-      if (!pairId || msgs.length === 0) return;
-      try {
-        const newId = await bridge.saveConversationSession(
-          pairId,
-          scenarioId,
-          mode,
-          title,
-          JSON.stringify(msgs),
-        );
-        _convCache = null;
-        await loadHomeData(true);
+  // ---- Show messages ----
+  const show = useCallback((conv: SavedConversation, msgs: Message[]) => {
+    if (conversation.current === conv) setMessages(msgs);
+    const cache = useAppStore.getState().conversationCache;
+    if (cache?.saved === conv) useAppStore.getState().setConversationCache({ ...cache, messages: msgs });
+  }, []);
 
-        // Background: generate a nicer AI title for preset (non-scenario) chats
-        // and update the row in place. Failure is silent.
-        if (!scenarioId && msgs.length >= 2) {
-          generateTitle(msgs)
-            .then(async (aiTitle) => {
-              if (!aiTitle || aiTitle === title) return;
-              try {
-                await bridge.updateConversationSessionTitle(newId, aiTitle);
-                _convCache = null;
-                await loadHomeData(true);
-              } catch (err) {
-                console.warn("Failed to update session title:", err);
-              }
-            })
-            .catch(() => {});
+  // ---- Wait for the AI, one answer at a time, even after leaving the page ----
+  const setWaiting = useCallback((conv: SavedConversation, waiting: boolean) => {
+    conv.waiting = waiting;
+    if (conversation.current === conv) setLoading(waiting);
+    const cache = useAppStore.getState().conversationCache;
+    if (cache?.saved === conv) useAppStore.getState().setConversationCache({ ...cache });
+  }, []);
+
+  // ---- Save as the conversation goes ----
+  // After each exchange, so that closing the app loses nothing of it.
+  const save = useCallback(
+    (conv: SavedConversation, mode: string, title: string, msgs: Message[], scenarioId: number | null = null) => {
+      const content = said(msgs);
+      if (!pairId || !content.some((m) => m.role === "user")) return conv.saving;
+      const json = JSON.stringify(content);
+      conv.saving = conv.saving.then(async () => {
+        try {
+          if (conv.id === null) {
+            conv.id = await bridge.saveConversationSession(pairId, scenarioId, mode, title, json);
+          } else {
+            await bridge.updateConversationSessionMessages(conv.id, json);
+          }
+          _convCache = null;
+          // Already left: the list on screen was read before this answer.
+          if (conversation.current !== conv) await loadHomeData(true);
+        } catch (err) {
+          setNotice({ failed: true, title: t("common.saveFailed"), detail: String(err) });
         }
+      });
+      return conv.saving;
+    },
+    [pairId, loadHomeData, t],
+  );
+
+  // ---- Leave a conversation: show it in the history, then give it a title ----
+  // The provisional title stays when the AI finds none.
+  const finish = useCallback(
+    async (conv: SavedConversation, msgs: Message[], keepTitle: boolean) => {
+      await conv.saving;
+      await loadHomeData(true);
+      const content = said(msgs);
+      if (conv.id === null || keepTitle || content.length < 2) return;
+      const title = await generateTitle(content);
+      if (!title) return;
+      try {
+        await bridge.updateConversationSessionTitle(conv.id, title);
+        await loadHomeData(true);
       } catch (err) {
-        console.error("Failed to save session:", err);
+        console.warn("Failed to update session title:", err);
       }
     },
-    [pairId, generateTitle, loadHomeData],
+    [generateTitle, loadHomeData],
   );
 
   // ===================== ACTIONS =====================
 
   // ---- Start preset mode ----
-  const startPresetMode = useCallback((mode: PresetMode) => {
-    setChatMode(mode);
-    setMessages([]);
-    setInput("");
-    setSessionTitle(PRESET_DEFS.find((p) => p.mode === mode)?.labelKey ?? mode);
-    setScreen("chat");
-  }, []);
+  const startConversation = useCallback(
+    (title: string) => {
+      stopStream();
+      conversation.current = newConversationRecord();
+      setMessages([]);
+      setInput("");
+      setLoading(false);
+      setNotice(null);
+      setSessionTitle(title);
+      setScreen("chat");
+      return conversation.current;
+    },
+    [stopStream],
+  );
+
+  const startPresetMode = useCallback(
+    (mode: PresetMode) => {
+      setChatMode(mode);
+      const preset = PRESET_DEFS.find((p) => p.mode === mode);
+      startConversation(preset ? t(preset.labelKey) : mode);
+    },
+    [startConversation, t],
+  );
 
   // ---- Start scenario conversation ----
   const startBuiltinScenario = useCallback(
@@ -449,26 +522,24 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
       setSelectedBuiltinId(scenarioId);
       setSelectedCustomScenario(null);
       setChatMode("scenario");
-      setMessages([]);
       setUserExchanges(0);
       setEvaluation(null);
-      setSessionTitle(scenario.title);
-      setScreen("chat");
-      setLoading(true);
+      const conv = startConversation(scenario.title);
+      setWaiting(conv, true);
 
       try {
         const prompt =
-          buildScenarioSystemPrompt(scenario.role, []) +
+          buildScenarioSystemPrompt(scenario.role, [], null) +
           `\n\nStart the conversation in character as the ${scenario.role}. Say your opening line in ${targetName}, following the FORMAT rules above.`;
         const response = await bridge.askAi(prompt);
-        setMessages([{ role: "assistant", content: response }]);
+        show(conv, [{ role: "assistant", content: response }]);
       } catch (err) {
-        setMessages([{ role: "assistant", content: `Error: ${err}` }]);
+        show(conv, [{ role: "assistant", content: `${t("chat.errorAi")}: ${err}`, failed: true }]);
       } finally {
-        setLoading(false);
+        setWaiting(conv, false);
       }
     },
-    [builtinScenarios, buildScenarioSystemPrompt, targetName],
+    [builtinScenarios, buildScenarioSystemPrompt, targetName, startConversation, show, setWaiting, t],
   );
 
   const startCustomScenario = useCallback(
@@ -476,12 +547,10 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
       setSelectedBuiltinId(null);
       setSelectedCustomScenario(scenario);
       setChatMode("scenario");
-      setMessages([]);
       setUserExchanges(0);
       setEvaluation(null);
-      setSessionTitle(scenario.name);
-      setScreen("chat");
-      setLoading(true);
+      const conv = startConversation(scenario.name);
+      setWaiting(conv, true);
 
       try {
         // Route through buildScenarioSystemPrompt so custom scenarios get the
@@ -489,17 +558,17 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         // correction) as built-in ones — the user's `system_prompt` is the
         // character description; the rest is the language scaffolding.
         const prompt =
-          buildScenarioSystemPrompt("partner", []) +
+          buildScenarioSystemPrompt("partner", [], scenario) +
           `\n\nStart the conversation. Say your opening line in ${targetName}, following the FORMAT rules above.`;
         const response = await bridge.askAi(prompt);
-        setMessages([{ role: "assistant", content: response }]);
+        show(conv, [{ role: "assistant", content: response }]);
       } catch (err) {
-        setMessages([{ role: "assistant", content: `Error: ${err}` }]);
+        show(conv, [{ role: "assistant", content: `${t("chat.errorAi")}: ${err}`, failed: true }]);
       } finally {
-        setLoading(false);
+        setWaiting(conv, false);
       }
     },
-    [buildScenarioSystemPrompt, targetName],
+    [buildScenarioSystemPrompt, targetName, startConversation, show, setWaiting, t],
   );
 
   // ---- Send message (preset mode) ----
@@ -509,14 +578,15 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     if (!presetDef) return;
 
     const userMsg = input.trim();
+    const conv = conversation.current;
+    const keep = (msgs: Message[]) => save(conv, chatMode ?? "free", sessionTitle || t(presetDef.labelKey), msgs);
     setInput("");
+    setNotice(null);
 
     const newMessages: Message[] = [...messages, { role: "user", content: userMsg }];
-    setMessages(newMessages);
-    setLoading(true);
-
-    // Persist user message
-    bridge.saveChatMessage(activePair.id, "user", userMsg).catch(() => {});
+    show(conv, newMessages);
+    setWaiting(conv, true);
+    keep(newMessages);
 
     try {
       let systemPrompt = presetDef.buildSystemPrompt(sourceName, targetName);
@@ -525,35 +595,59 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
       }
       const apiMessages = [
         { role: "system", content: systemPrompt },
-        ...newMessages.slice(-20).map((m) => ({ role: m.role, content: m.content })),
+        ...said(newMessages).slice(-20).map((m) => ({ role: m.role, content: m.content })),
       ];
 
       const response = await streamResponse(() => bridge.askAiConversation(apiMessages));
-      setMessages((prev) => [...prev, { role: "assistant", content: response }]);
-
-      // Persist assistant message
-      bridge.saveChatMessage(activePair.id, "assistant", response).catch(() => {});
+      const answered: Message[] = [...newMessages, { role: "assistant", content: response }];
+      show(conv, answered);
+      keep(answered);
     } catch (err) {
-      const errMsg = `${t("chat.errorAi")}: ${err}`;
-      setMessages((prev) => [...prev, { role: "assistant", content: errMsg }]);
+      show(conv, [...newMessages, { role: "assistant", content: `${t("chat.errorAi")}: ${err}`, failed: true }]);
     } finally {
-      setLoading(false);
+      setWaiting(conv, false);
       inputRef.current?.focus();
     }
-  }, [input, loading, activePair, chatMode, messages, sourceName, targetName, inlineCorrection, streamResponse, t]);
+  }, [input, loading, activePair, chatMode, messages, sessionTitle, sourceName, targetName, inlineCorrection, streamResponse, show, save, setWaiting, t]);
+
+  // ---- Evaluate a finished scenario ----
+  const evaluate = useCallback(
+    async (conv: SavedConversation, role: string, msgs: Message[]) => {
+      try {
+        const result = readEvaluation(await bridge.askAi(buildEvaluationPrompt(role, msgs)));
+        if (conversation.current !== conv) return;
+        if (result) {
+          setEvaluation(result);
+          setScreen("evaluation");
+        } else {
+          setNotice({ failed: true, title: t("conversation.evaluationFailed") });
+        }
+      } catch (err) {
+        if (conversation.current === conv) {
+          setNotice({ failed: true, title: t("common.aiFailed"), detail: String(err) });
+        }
+      }
+    },
+    [buildEvaluationPrompt, t],
+  );
 
   // ---- Send message (scenario mode) ----
   const sendScenarioMessage = useCallback(async () => {
     if (!input.trim() || loading) return;
     const role = getActiveScenarioRole();
     const userMsg = input.trim();
+    const conv = conversation.current;
+    const keep = (msgs: Message[]) =>
+      save(conv, "scenario", getActiveScenarioTitle(), msgs, selectedCustomScenario?.id ?? null);
     setInput("");
+    setNotice(null);
 
     const newMessages: Message[] = [...messages, { role: "user", content: userMsg }];
-    setMessages(newMessages);
+    show(conv, newMessages);
+    keep(newMessages);
     const newExchangeCount = userExchanges + 1;
     setUserExchanges(newExchangeCount);
-    setLoading(true);
+    setWaiting(conv, true);
 
     try {
       const correctionSuffix = inlineCorrection
@@ -563,33 +657,30 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
       if (newExchangeCount >= exchangeLimit) {
         // Final response then evaluate
         const responsePrompt =
-          buildScenarioSystemPrompt(role, newMessages) +
+          buildScenarioSystemPrompt(role, newMessages, selectedCustomScenario) +
           correctionSuffix +
           "\n\nGive your final response in character, then say goodbye.";
         const response = await bridge.askAi(responsePrompt);
         const finalMessages: Message[] = [...newMessages, { role: "assistant", content: response }];
-        setMessages(finalMessages);
-
-        // Save session before evaluation
-        await persistSession("scenario", getActiveScenarioTitle(), finalMessages, selectedCustomScenario?.id ?? null);
-
-        // Evaluate
-        const evalPrompt = buildEvaluationPrompt(role, finalMessages);
-        const evalResponse = await bridge.askAi(evalPrompt);
-        setEvaluation(parseEvaluation(evalResponse));
-        setScreen("evaluation");
+        show(conv, finalMessages);
+        keep(finalMessages);
+        await evaluate(conv, role, finalMessages);
       } else {
         const prompt =
-          buildScenarioSystemPrompt(role, newMessages) +
+          buildScenarioSystemPrompt(role, newMessages, selectedCustomScenario) +
           correctionSuffix +
           "\n\nContinue the conversation in character.";
         const response = await bridge.askAi(prompt);
-        setMessages((prev) => [...prev, { role: "assistant", content: response }]);
+        const answered: Message[] = [...newMessages, { role: "assistant", content: response }];
+        show(conv, answered);
+        keep(answered);
       }
     } catch (err) {
-      setMessages((prev) => [...prev, { role: "assistant", content: `Error: ${err}` }]);
+      show(conv, [...newMessages, { role: "assistant", content: `${t("chat.errorAi")}: ${err}`, failed: true }]);
+      // The exchange did not take place.
+      if (conversation.current === conv) setUserExchanges(userExchanges);
     } finally {
-      setLoading(false);
+      setWaiting(conv, false);
       inputRef.current?.focus();
     }
   }, [
@@ -602,31 +693,24 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     getActiveScenarioRole,
     getActiveScenarioTitle,
     buildScenarioSystemPrompt,
-    buildEvaluationPrompt,
-    persistSession,
+    evaluate,
+    show,
+    save,
+    setWaiting,
     selectedCustomScenario,
+    t,
   ]);
 
   // ---- End scenario early & evaluate ----
   const endAndEvaluate = useCallback(async () => {
-    const role = getActiveScenarioRole();
-    if (messages.length < 2) return;
-
-    setLoading(true);
-    try {
-      // Save session
-      await persistSession("scenario", getActiveScenarioTitle(), messages, selectedCustomScenario?.id ?? null);
-
-      const evalPrompt = buildEvaluationPrompt(role, messages);
-      const evalResponse = await bridge.askAi(evalPrompt);
-      setEvaluation(parseEvaluation(evalResponse));
-      setScreen("evaluation");
-    } catch (err) {
-      console.error("Evaluation failed:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [getActiveScenarioRole, getActiveScenarioTitle, messages, buildEvaluationPrompt, persistSession, selectedCustomScenario]);
+    if (!said(messages).some((m) => m.role === "user")) return;
+    const conv = conversation.current;
+    setNotice(null);
+    setWaiting(conv, true);
+    save(conv, "scenario", getActiveScenarioTitle(), messages, selectedCustomScenario?.id ?? null);
+    await evaluate(conv, getActiveScenarioRole(), messages);
+    setWaiting(conv, false);
+  }, [getActiveScenarioRole, getActiveScenarioTitle, messages, evaluate, save, setWaiting, selectedCustomScenario]);
 
   // ---- Unified send handler ----
   const sendMessage = useCallback(() => {
@@ -637,81 +721,61 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     }
   }, [chatMode, sendScenarioMessage, sendPresetMessage]);
 
-  // ---- New conversation (clear preset chat) ----
-  const newConversation = useCallback(async () => {
-    if (messages.length > 0 && chatMode !== "scenario") {
-      await persistSession(chatMode ?? "free", sessionTitle || chatMode || "chat", messages);
-    }
+  // ---- Leave the chat on screen ----
+  const leaveConversation = useCallback(() => {
+    const left = conversation.current;
+    // Resolves the answer being displayed, which is then saved with the conversation.
+    stopStream();
+    conversation.current = newConversationRecord();
     setMessages([]);
     setInput("");
-    if (activePair) {
-      bridge.clearChatHistory(activePair.id).catch(() => {});
-    }
-  }, [messages, chatMode, sessionTitle, persistSession, activePair]);
+    setLoading(false);
+    setNotice(null);
+    if (viewingSession) loadHomeData(true);
+    else finish(left, messages, selectedCustomScenario !== null);
+  }, [messages, viewingSession, selectedCustomScenario, stopStream, finish, loadHomeData]);
 
-  // ---- Go back to home ----
+  // ---- Go back to home, from the chat or from the evaluation ----
   const goHome = useCallback(() => {
-    // Immediately navigate back
+    leaveConversation();
     setScreen("home");
     setChatMode(null);
-    setInput("");
-    setSelectedBuiltinId(null);
-    setSelectedCustomScenario(null);
-    setUserExchanges(0);
-    setEvaluation(null);
-
-    // Save current preset conversation in background (skip if viewing past session)
-    if (!viewingSession && messages.length > 0 && chatMode !== "scenario") {
-      persistSession(chatMode ?? "free", sessionTitle || chatMode || "chat", messages).catch(() => {});
-    }
-
-    setMessages([]);
-    setViewingSession(null);
-    if (activePair) {
-      bridge.clearChatHistory(activePair.id).catch(() => {});
-    }
-    loadHomeData(true);
-  }, [messages, chatMode, sessionTitle, persistSession, activePair, loadHomeData, viewingSession]);
-
-  // ---- Reset from evaluation to home ----
-  const resetToHome = useCallback(() => {
-    setScreen("home");
-    setChatMode(null);
-    setMessages([]);
-    setInput("");
     setSelectedBuiltinId(null);
     setSelectedCustomScenario(null);
     setUserExchanges(0);
     setEvaluation(null);
     setViewingSession(null);
-    loadHomeData(true);
-  }, [loadHomeData]);
+  }, [leaveConversation]);
 
   // ---- View past session ----
   const viewSession = useCallback((session: ConversationSession) => {
     try {
       const msgs = JSON.parse(session.messages) as Message[];
+      conversation.current = newConversationRecord();
+      setNotice(null);
       setViewingSession(session);
+      setSessionTitle(session.title);
       setMessages(msgs);
       setScreen("chat");
       setChatMode(null);
-    } catch {
-      console.error("Failed to parse session messages");
+    } catch (err) {
+      setNotice({ failed: true, title: t("common.loadFailed"), detail: String(err) });
     }
-  }, []);
+  }, [t]);
 
   // ---- Delete session ----
   const deleteSession = useCallback(
-    async (sessionId: number, e: React.MouseEvent) => {
-      e.stopPropagation();
+    async (sessionId: number) => {
+      setConfirmDelete(null);
       try {
         await bridge.deleteConversationSession(sessionId);
+        _convCache = null;
         setSessions((prev) => prev.filter((s) => s.id !== sessionId));
       } catch (err) {
-        console.error("Failed to delete session:", err);
+        setNotice({ failed: true, title: t("common.deleteFailed"), detail: String(err) });
       }
     },
-    [],
+    [t],
   );
 
   // ---- Create custom scenario ----
@@ -725,26 +789,26 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         newScenario.description.trim(),
         newScenario.systemPrompt.trim(),
       );
-      setNewScenario({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
-      setShowNewScenarioForm(false);
+      closeScenarioForm();
       loadHomeData(true);
     } catch (err) {
-      console.error("Failed to create scenario:", err);
+      setFormError(String(err));
     }
-  }, [pairId, newScenario, loadHomeData]);
+  }, [pairId, newScenario, loadHomeData, closeScenarioForm]);
 
   // ---- Delete custom scenario ----
   const deleteCustomScenario = useCallback(
-    async (scenarioId: number, e: React.MouseEvent) => {
-      e.stopPropagation();
+    async (scenarioId: number) => {
+      setConfirmDelete(null);
       try {
         await bridge.deleteConversationScenario(scenarioId);
+        _convCache = null;
         setCustomScenarios((prev) => prev.filter((s) => s.id !== scenarioId));
       } catch (err) {
-        console.error("Failed to delete scenario:", err);
+        setNotice({ failed: true, title: t("common.deleteFailed"), detail: String(err) });
       }
     },
-    [],
+    [t],
   );
 
   // ---- Update custom scenario ----
@@ -758,39 +822,37 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         newScenario.description.trim(),
         newScenario.systemPrompt.trim(),
       );
-      setNewScenario({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
-      setEditingScenario(null);
-      setShowNewScenarioForm(false);
+      closeScenarioForm();
       loadHomeData(true);
     } catch (err) {
-      console.error("Failed to update scenario:", err);
+      setFormError(String(err));
     }
-  }, [editingScenario, newScenario, loadHomeData]);
+  }, [editingScenario, newScenario, loadHomeData, closeScenarioForm]);
 
   // ---- Export conversation as markdown ----
-  const handleExportConversation = useCallback(() => {
+  const handleExportConversation = useCallback(async () => {
+    const day = viewingSession ? parseDbDate(viewingSession.created_at) : new Date();
     const lines = [
       `# ${sessionTitle || "Conversation"}`,
-      `*${new Date().toLocaleDateString()}*`,
+      `*${day.toLocaleDateString()}*`,
       "",
     ];
-    messages.forEach((msg) => {
+    said(messages).forEach((msg) => {
       lines.push(`**${msg.role === "user" ? "You" : "Assistant"}:**`);
       lines.push(msg.content);
       lines.push("");
     });
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `conversation-${Date.now()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [messages, sessionTitle]);
+    try {
+      const path = await bridge.saveExport(`conversation-${localDay(day)}.md`, lines.join("\n"));
+      setNotice({ failed: false, title: t("conversation.exported", { path }) });
+    } catch (err) {
+      setNotice({ failed: true, title: t("conversation.exportFailed"), detail: String(err) });
+    }
+  }, [messages, sessionTitle, viewingSession, t]);
 
   // ---- Key handler ----
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (isSubmitEnter(e) && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
     }
@@ -817,12 +879,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
 
   // ---- Format date helper ----
   function formatDate(dateStr: string) {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    } catch {
-      return dateStr;
-    }
+    return parseDbDate(dateStr).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
   // ---- Mode label helper ----
@@ -833,6 +890,35 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     return mode;
   }
 
+  const noticeBox =
+    notice &&
+    (notice.failed ? (
+      <ErrorNote title={notice.title} detail={notice.detail} />
+    ) : (
+      <p role="status" className="text-sm break-words text-emerald-700 dark:text-emerald-400">{notice.title}</p>
+    ));
+
+  // ---- Confirm / cancel, in place of the delete button ----
+  function renderConfirmDelete(question: string, onConfirm: () => void) {
+    return (
+      <div role="group" aria-label={question} className="flex items-center gap-1 flex-shrink-0">
+        <button
+          onClick={onConfirm}
+          className="px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-medium transition-colors"
+        >
+          {t("common.delete")}
+        </button>
+        <button
+          autoFocus
+          onClick={() => setConfirmDelete(null)}
+          className="px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 text-xs font-medium transition-colors"
+        >
+          {t("common.cancel")}
+        </button>
+      </div>
+    );
+  }
+
   // ===================================================================
   // RENDER: HOME SCREEN
   // ===================================================================
@@ -841,6 +927,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
       <div className="space-y-6">
 
       <PageHeader title={t("conversation.title")} subtitle={t("conversation.subtitle")} />
+
+        {noticeBox}
 
         {!isAiConfigured && (
           <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/10 p-4 flex items-center gap-3">
@@ -903,44 +991,55 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             {customScenarios.map((scenario) => (
               <div
                 key={scenario.id}
-                className="relative group flex items-start gap-3 p-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all text-left cursor-pointer"
-                onClick={() => startCustomScenario(scenario)}
+                className="flex items-start gap-2 pr-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all"
               >
-                <span className="text-2xl flex-shrink-0 mt-0.5">{scenario.icon}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900 dark:text-white">
-                    {scenario.name}
-                  </p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {scenario.description}
-                  </p>
-                </div>
-                <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingScenario(scenario);
-                      setNewScenario({
-                        name: scenario.name,
-                        icon: scenario.icon,
-                        description: scenario.description,
-                        systemPrompt: scenario.system_prompt,
-                      });
-                      setShowNewScenarioForm(true);
-                    }}
-                    className="p-1 rounded-md text-gray-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-all"
-                    title={t("common.edit")}
-                  >
-                    <PenLine size={14} />
-                  </button>
-                  <button
-                    onClick={(e) => deleteCustomScenario(scenario.id, e)}
-                    className="p-1 rounded-md text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
-                    title={t("common.delete")}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
+                <button
+                  onClick={() => startCustomScenario(scenario)}
+                  className="flex items-start gap-3 p-4 min-w-0 flex-1 text-left"
+                >
+                  <span className="text-2xl flex-shrink-0 mt-0.5">{scenario.icon}</span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-gray-900 dark:text-white break-words">
+                      {scenario.name}
+                    </span>
+                    <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5 break-words">
+                      {scenario.description}
+                    </span>
+                  </span>
+                </button>
+                {confirmDelete === `scenario-${scenario.id}` ? (
+                  <div className="py-3">
+                    {renderConfirmDelete(t("conversation.deleteScenarioConfirm"), () => deleteCustomScenario(scenario.id))}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1 py-2">
+                    <button
+                      onClick={() => {
+                        setEditingScenario(scenario);
+                        setNewScenario({
+                          name: scenario.name,
+                          icon: scenario.icon,
+                          description: scenario.description,
+                          systemPrompt: scenario.system_prompt,
+                        });
+                        setShowNewScenarioForm(true);
+                      }}
+                      className="p-2 rounded-md text-gray-400 hover:text-amber-500 transition-colors"
+                      title={t("common.edit")}
+                      aria-label={`${t("common.edit")}: ${scenario.name}`}
+                    >
+                      <PenLine size={14} />
+                    </button>
+                    <button
+                      onClick={() => setConfirmDelete(`scenario-${scenario.id}`)}
+                      className="p-2 rounded-md text-gray-400 hover:text-red-500 transition-colors"
+                      title={t("common.delete")}
+                      aria-label={`${t("common.delete")}: ${scenario.name}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
 
@@ -958,17 +1057,20 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         {/* New scenario form modal */}
         {showNewScenarioForm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 w-full max-w-md mx-4 p-6">
+            <div
+              ref={formRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={editingScenario ? t("common.edit") : t("common.add")}
+              className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 w-full max-w-md mx-4 p-6 max-h-[90vh] overflow-y-auto"
+            >
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-bold text-gray-900 dark:text-white">
                   {editingScenario ? t("common.edit") : t("common.add")}
                 </h3>
                 <button
-                  onClick={() => {
-                    setShowNewScenarioForm(false);
-                    setEditingScenario(null);
-                    setNewScenario({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
-                  }}
+                  onClick={closeScenarioForm}
+                  aria-label={t("common.close")}
                   className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
                 >
                   <X size={18} />
@@ -981,37 +1083,39 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                     value={newScenario.icon}
                     onChange={(e) => setNewScenario((s) => ({ ...s, icon: e.target.value }))}
                     className="w-14 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-2 py-2 text-center text-xl focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500"
-                    maxLength={4}
+                    maxLength={16}
+                    aria-label={t("conversation.scenarioIcon")}
                   />
                   <input
                     type="text"
                     value={newScenario.name}
                     onChange={(e) => setNewScenario((s) => ({ ...s, name: e.target.value }))}
+                    data-autofocus
+                    aria-label={t("conversation.scenarioNamePlaceholder")}
                     placeholder={t("conversation.scenarioNamePlaceholder")}
-                    className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500"
+                    className="flex-1 min-w-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500"
                   />
                 </div>
                 <input
                   type="text"
                   value={newScenario.description}
                   onChange={(e) => setNewScenario((s) => ({ ...s, description: e.target.value }))}
+                  aria-label={t("conversation.scenarioDescPlaceholder")}
                   placeholder={t("conversation.scenarioDescPlaceholder")}
                   className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500"
                 />
                 <textarea
                   value={newScenario.systemPrompt}
                   onChange={(e) => setNewScenario((s) => ({ ...s, systemPrompt: e.target.value }))}
+                  aria-label={t("conversation.scenarioPromptPlaceholder")}
                   placeholder={t("conversation.scenarioPromptPlaceholder")}
                   rows={4}
                   className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 resize-none"
                 />
+                {formError && <ErrorNote title={t("common.saveFailed")} detail={formError} />}
                 <div className="flex gap-2 pt-1">
                   <button
-                    onClick={() => {
-                      setShowNewScenarioForm(false);
-                      setEditingScenario(null);
-                      setNewScenario({ name: "", icon: "\uD83D\uDCAC", description: "", systemPrompt: "" });
-                    }}
+                    onClick={closeScenarioForm}
                     className="flex-1 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
                   >
                     {t("common.cancel")}
@@ -1051,27 +1155,36 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                 {sessions.map((session) => (
                   <div
                     key={session.id}
-                    onClick={() => viewSession(session)}
-                    className="group flex items-center gap-3 p-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 cursor-pointer transition-all"
+                    className="flex items-center gap-2 pr-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:border-amber-400 dark:hover:border-amber-600 transition-all"
                   >
-                    <div className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0">
-                      <Eye size={16} className="text-gray-500 dark:text-gray-400" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                        {session.title}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {modeLabel(session.mode)} &middot; {formatDate(session.created_at)}
-                      </p>
-                    </div>
                     <button
-                      onClick={(e) => deleteSession(session.id, e)}
-                      className="p-1.5 rounded-md text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 opacity-0 group-hover:opacity-100 transition-all"
-                      title={t("common.delete")}
+                      onClick={() => viewSession(session)}
+                      className="flex items-center gap-3 p-3 min-w-0 flex-1 text-left"
                     >
-                      <Trash2 size={14} />
+                      <span className="w-9 h-9 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center flex-shrink-0">
+                        <Eye size={16} className="text-gray-500 dark:text-gray-400" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium text-gray-900 dark:text-white truncate">
+                          {session.title}
+                        </span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">
+                          {modeLabel(session.mode)} &middot; {formatDate(session.created_at)}
+                        </span>
+                      </span>
                     </button>
+                    {confirmDelete === `session-${session.id}` ? (
+                      renderConfirmDelete(t("conversation.deleteSessionConfirm"), () => deleteSession(session.id))
+                    ) : (
+                      <button
+                        onClick={() => setConfirmDelete(`session-${session.id}`)}
+                        className="p-2 rounded-md text-gray-400 hover:text-red-500 transition-colors"
+                        title={t("common.delete")}
+                        aria-label={`${t("common.delete")}: ${session.title}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1158,7 +1271,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
 
         {/* Try again */}
         <button
-          onClick={resetToHome}
+          onClick={goHome}
           className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold transition-colors"
         >
           <RotateCcw size={18} />
@@ -1198,6 +1311,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
           <div className="flex items-center gap-3">
             <button
               onClick={goHome}
+              aria-label={t("common.back")}
               className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             >
               <ArrowLeft size={18} />
@@ -1226,9 +1340,10 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
 
           <div className="flex items-center gap-2">
             {/* Export conversation as markdown */}
-            {!isViewOnly && messages.length > 0 && (
+            {said(messages).length > 0 && (
               <button
                 onClick={handleExportConversation}
+                aria-label={t("conversation.export")}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
                 title={t("conversation.export")}
               >
@@ -1237,9 +1352,10 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             )}
 
             {/* Scenario: end & evaluate button */}
-            {isScenario && !isViewOnly && messages.length >= 2 && (
+            {isScenario && !isViewOnly && said(messages).some((m) => m.role === "user") && (
               <button
                 onClick={endAndEvaluate}
+                aria-label={t("conversation.endConversation")}
                 disabled={isProcessing}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-colors disabled:opacity-50"
               >
@@ -1251,7 +1367,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             {/* Preset: new conversation button */}
             {!isScenario && !isViewOnly && messages.length > 0 && (
               <button
-                onClick={newConversation}
+                onClick={leaveConversation}
+                aria-label={t("chat.clear")}
                 disabled={isProcessing}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-colors disabled:opacity-50"
               >
@@ -1265,29 +1382,24 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         {/* Inline correction toggle */}
         {!isViewOnly && (
           <div className="mt-3 flex items-center gap-4 flex-wrap">
-            <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer select-none">
-              <div
-                className={`relative w-8 h-4.5 rounded-full transition-colors ${inlineCorrection ? "bg-amber-500" : "bg-gray-300 dark:bg-gray-600"}`}
-                onClick={() => setInlineCorrection((v) => !v)}
-              >
-                <div
+            <button
+              type="button"
+              role="switch"
+              aria-checked={inlineCorrection}
+              onClick={() => setInlineCorrection((v) => !v)}
+              className="flex items-center gap-2 py-1 text-xs text-gray-500 dark:text-gray-400"
+            >
+              <span className={`relative w-8 h-4.5 rounded-full transition-colors ${inlineCorrection ? "bg-amber-500" : "bg-gray-300 dark:bg-gray-600"}`}>
+                <span
                   className={`absolute top-0.5 left-0.5 w-3.5 h-3.5 rounded-full bg-white shadow transition-transform ${inlineCorrection ? "translate-x-3.5" : ""}`}
                 />
-              </div>
+              </span>
               <span>{t("conversation.inlineCorrection")}</span>
-            </label>
+            </button>
           </div>
         )}
 
-        {/* Progress bar removed */}
-        {false && (
-          <div className="mt-3 h-1.5 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-amber-500 rounded-full transition-all duration-300"
-              style={{ width: `${(userExchanges / exchangeLimit) * 100}%` }}
-            />
-          </div>
-        )}
+        {noticeBox && <div className="mt-3">{noticeBox}</div>}
       </div>
 
       {/* Messages */}
@@ -1313,7 +1425,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
           >
             <div
-              className={`max-w-[80%] sm:max-w-[70%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${
+              className={`max-w-[80%] sm:max-w-[70%] break-words rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm ${
                 msg.role === "user"
                   ? "bg-amber-500 text-white rounded-br-md"
                   : "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200 dark:border-gray-700 rounded-bl-md"
@@ -1337,7 +1449,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                 </div>
               ) : (
                 <div>
-                  <pre className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap font-sans">
+                  <pre className="text-sm leading-relaxed text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words font-sans">
                     {displayedText}
                   </pre>
                   <button
@@ -1378,6 +1490,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder={t("chat.typePlaceholder")}
+                aria-label={t("chat.typePlaceholder")}
                 disabled={isProcessing}
                 rows={1}
                 className="w-full resize-none rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 px-4 py-3 pr-4 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 disabled:opacity-50 transition-colors"
@@ -1391,6 +1504,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
             </div>
             <button
               onClick={sendMessage}
+              aria-label={t("common.send")}
               disabled={!input.trim() || isProcessing}
               className="flex-shrink-0 flex items-center justify-center w-11 h-11 rounded-xl bg-amber-500 hover:bg-amber-600 text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-amber-500 shadow-sm"
             >

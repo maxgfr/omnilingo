@@ -126,6 +126,7 @@ pub fn run() {
             commands::conversation::delete_conversation_session,
             commands::conversation::update_conversation_session_title,
             // Global
+            commands::export::save_export,
             log_session,
             delete_all_data,
             fetch_model_catalog,
@@ -181,6 +182,8 @@ fn delete_all_data(
     let db = state.db();
 
     commands::settings::delete_everything(&db).map_err(|e| e.to_string())?;
+    // The write-ahead log still holds the deleted rows until it is emptied.
+    let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
 
     // Reset memory files
     let memory_dir = base_dir.0.join("memory");
@@ -190,7 +193,9 @@ fn delete_all_data(
     let _ = std::fs::write(memory_dir.join("conjugation-log.md"), "# Conjugation Log\n\n");
     let sessions_dir = memory_dir.join("sessions");
     if sessions_dir.exists() {
-        let _ = std::fs::remove_dir_all(&sessions_dir);
+        std::fs::remove_dir_all(&sessions_dir).map_err(|e| {
+            format!("Your data is deleted, but not the session notes in {}: {}", sessions_dir.display(), e)
+        })?;
         let _ = std::fs::create_dir_all(&sessions_dir);
     }
 
