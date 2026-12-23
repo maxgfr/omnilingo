@@ -262,6 +262,23 @@ describe("bridge", () => {
 
   });
 
+  // ── Writing a conversation ──────────────────────────────────────────
+  describe("a conversation being saved or exported", () => {
+    it("updateConversationSessionMessages passes the session and its messages", async () => {
+      mockInvoke.mockResolvedValueOnce(undefined);
+      const bridge = await getBridge();
+      await bridge.updateConversationSessionMessages(3, "[]");
+      expect(mockInvoke).toHaveBeenCalledWith("update_conversation_session_messages", { sessionId: 3, messages: "[]" });
+    });
+
+    it("saveExport returns the path of the file", async () => {
+      mockInvoke.mockResolvedValueOnce("/downloads/a.md");
+      const bridge = await getBridge();
+      expect(await bridge.saveExport("a.md", "text")).toBe("/downloads/a.md");
+      expect(mockInvoke).toHaveBeenCalledWith("save_export", { fileName: "a.md", content: "text" });
+    });
+  });
+
   // ── Maintenance ─────────────────────────────────────────────────────
   describe("maintenance", () => {
     it("deleteAllData calls invoke", async () => {
