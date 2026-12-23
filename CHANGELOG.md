@@ -1,3 +1,10 @@
+## [2.17.9](https://github.com/maxgfr/omnilingo/compare/v2.17.8...v2.17.9) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ci:** never cancel a release while its installers are being built ([9906795](https://github.com/maxgfr/omnilingo/commit/9906795bb11897ab57750731850b9e3ab99a03b2))
+
 ## [2.17.8](https://github.com/maxgfr/omnilingo/compare/v2.17.7...v2.17.8) (2026-12-23)
 
 
