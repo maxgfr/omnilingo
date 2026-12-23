@@ -24,10 +24,16 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
-    // MCP Bridge for E2E testing (debug builds only, requires --features mcp)
+    // MCP Bridge for E2E testing (requires --features mcp).
+    // The plugin listens on every interface unless told otherwise, and whoever
+    // reaches it can run code in the app: keep it on this machine.
     #[cfg(feature = "mcp")]
     {
-        builder = builder.plugin(tauri_plugin_mcp_bridge::init());
+        builder = builder.plugin(
+            tauri_plugin_mcp_bridge::Builder::new()
+                .bind_address("127.0.0.1")
+                .build(),
+        );
     }
 
     builder
