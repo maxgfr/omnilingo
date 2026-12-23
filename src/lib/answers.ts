@@ -20,3 +20,17 @@ export function compareAnswer(expected: string, given: string): "exact" | "accen
   if (normalize(expected) === normalize(given)) return "exact";
   return withoutAccents(expected) === withoutAccents(given) ? "accents" : "wrong";
 }
+
+/**
+ * A form that has several is written "gehe / geh": any one of them is right, and so are all of
+ * them. Without spaces ("hablara/hablase") they count as such only when each is as long as the
+ * others, as "allé/e" is one form.
+ */
+export function compareForm(expected: string, given: string): "exact" | "accents" | "wrong" {
+  const words = (form: string) => form.split(/\s+/).length;
+  const spaced = expected.split(/\s+\/\s+/);
+  const parts = spaced.length > 1 ? spaced : expected.split("/");
+  const alternatives = parts.every((part) => part.length > 1 && words(part) === words(parts[0]));
+  const results = [expected, ...(spaced.length > 1 || alternatives ? parts : [])].map((form) => compareAnswer(form, given));
+  return results.includes("exact") ? "exact" : results.includes("accents") ? "accents" : "wrong";
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { compareAnswer } from "../lib/answers";
+import { compareForm } from "../lib/answers";
 import { readConjugations, readVerb } from "../lib/aiContent";
 import { isSubmitEnter } from "../lib/keyboard";
 import {
@@ -593,7 +593,7 @@ Rules:
                 {persons.map((person) => {
                   const userAnswer = answers[person] || "";
                   const expected = correctAnswers[person] || "";
-                  const result = checked && !revealed ? compareAnswer(expected, userAnswer) : null;
+                  const result = checked && !revealed ? compareForm(expected, userAnswer) : null;
 
                   return (
                     <div key={person} className="flex items-center gap-3">

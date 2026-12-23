@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   readConjugations, readCorrection, readEvaluation, readExercises, readLesson, readMinedSentences, readSynonyms, readVerb,
 } from "../lib/aiContent";
-import { compareAnswer } from "../lib/answers";
+import { compareAnswer, compareForm } from "../lib/answers";
 import { localDay, parseDbDate } from "../lib/dates";
 
 describe("answers of a learner", () => {
@@ -53,6 +53,17 @@ describe("answers of the AI", () => {
     expect(readExercises([{ ...question, correctIndex: 1 }, { ...question, correctIndex: 0 }])).toEqual([
       { type: "qcm", question: "___ Haus", options: ["das", "die", "der"], correctIndex: 0 },
     ]);
+  });
+
+  it("accepts any form of a verb that has several", () => {
+    const ich = readConjugations({ present: { ich: ["gehe", "geh"] } }).present.ich;
+    for (const answer of ["gehe", "geh", " Geh ", "gehe / geh"]) expect(compareForm(ich, answer)).toBe("exact");
+    expect(compareForm(ich, "gehst")).toBe("wrong");
+    expect(compareForm("hätte / habe", "hatte")).toBe("accents");
+    expect(compareForm("hablara/hablase", "hablase")).toBe("exact");
+    expect(compareForm("suis allé/e", "e")).toBe("wrong");
+    expect(compareForm("suis allé/allée", "allée")).toBe("wrong");
+    expect(compareForm("", "")).toBe("exact");
   });
 
   it("refuses a lesson without a title or an explanation", () => {
