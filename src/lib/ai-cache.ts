@@ -4,8 +4,13 @@ import * as bridge from "./bridge";
 
 const CACHE_PREFIX = "omnilingo-ai-cache";
 
+/** Case is kept: in German "morgen" is tomorrow and "Morgen" the morning. */
+function cacheKey(tool: string, input: string, pairId: number): string {
+  return `${CACHE_PREFIX}-${tool}-${pairId}-${input.trim()}`;
+}
+
 export function getCachedResult(tool: string, input: string, pairId: number): string | null {
-  const key = `${CACHE_PREFIX}-${tool}-${pairId}-${input.trim().toLowerCase()}`;
+  const key = cacheKey(tool, input, pairId);
   try {
     const cached = sessionStorage.getItem(key);
     if (!cached) return null;
@@ -21,7 +26,7 @@ export function getCachedResult(tool: string, input: string, pairId: number): st
 }
 
 function setCachedResult(tool: string, input: string, pairId: number, result: string): void {
-  const key = `${CACHE_PREFIX}-${tool}-${pairId}-${input.trim().toLowerCase()}`;
+  const key = cacheKey(tool, input, pairId);
   try {
     sessionStorage.setItem(key, JSON.stringify({ result, timestamp: Date.now() }));
   } catch { /* storage full — ignore */ }
@@ -79,7 +84,11 @@ export function clearToolHistory(pairId: number, tool?: string): void {
     // Clear all history for this pair
     localStorage.removeItem(`${HISTORY_KEY}-${pairId}`);
   }
-  // Clear session cache for this tool/pair
+  forgetAnswers(pairId, tool);
+}
+
+/** Ask the AI again next time, without touching the recent searches. */
+export function forgetAnswers(pairId: number, tool?: string): void {
   for (let i = sessionStorage.length - 1; i >= 0; i--) {
     const key = sessionStorage.key(i);
     if (key?.startsWith(CACHE_PREFIX) && key.includes(`-${pairId}-`)) {
@@ -104,7 +113,7 @@ export async function getPromptContext(pairId: number): Promise<string> {
   // Include recent search themes
   const history = getSearchHistory(pairId);
   if (history.length > 0) {
-    const recentWords = history.slice(0, 5).map((h) => h.query).join(", ");
+    const recentWords = history.slice(0, 5).map((h) => h.query.slice(0, 80)).join(", ");
     ctx += `\nRecent topics the student explored: ${recentWords}\n`;
   }
   return ctx;

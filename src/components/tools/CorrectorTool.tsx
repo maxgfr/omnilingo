@@ -1,21 +1,17 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Copy, Check, AlertTriangle, CheckCircle, ChevronLeft } from "lucide-react";
-import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, clearToolHistory } from "../../lib/ai-cache";
-import { parseAiJson, formatMessage } from "../../lib/markdown";
+import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, forgetAnswers } from "../../lib/ai-cache";
+import { readCorrection, type Correction } from "../../lib/aiContent";
+import { isSubmitEnter } from "../../lib/keyboard";
+import { formatMessage } from "../../lib/markdown";
 import type { LanguagePair } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import ExamplePreview from "../ui/ExamplePreview";
 import RecentSearches from "../ui/RecentSearches";
+import ErrorNote from "../ui/ErrorNote";
 import { CORRECTOR_EXAMPLE } from "../../lib/exampleData";
 import { useExampleTranslations } from "../../lib/useExampleTranslations";
-
-interface CorrectorResult {
-  corrected: string;
-  corrections: { wrong: string; right: string; explanation: string }[];
-  score: string;
-  feedback: string;
-}
 
 const SCORE_STYLES: Record<string, { bg: string; text: string; labelKey: string }> = {
   excellent: { bg: "bg-emerald-100 dark:bg-emerald-900/30", text: "text-emerald-700 dark:text-emerald-400", labelKey: "tools.corrector.scores.excellent" },
@@ -35,7 +31,7 @@ export default function CorrectorTool({ initialWord, activePair, onInputChange }
     onInputChange?.(value);
   };
   const cachedResult = useAppStore.getState().toolResultCache["corrector"];
-  const [structured, setStructured] = useState<CorrectorResult | null>(() => {
+  const [structured, setStructured] = useState<Correction | null>(() => {
     if (cachedResult) try { const p = JSON.parse(cachedResult); return p.structured ?? null; } catch { return null; }
     return null;
   });
@@ -44,6 +40,7 @@ export default function CorrectorTool({ initialWord, activePair, onInputChange }
     return null;
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
   // Sync results to Zustand
   useEffect(() => {
@@ -71,8 +68,8 @@ export default function CorrectorTool({ initialWord, activePair, onInputChange }
     if (initialWord && activePair) {
       const cached = getCachedResult("corrector", initialWord, activePair.id);
       if (cached) {
-        const parsed = parseAiJson<CorrectorResult>(cached);
-        if (parsed?.corrected) setStructured(parsed);
+        const parsed = readCorrection(cached);
+        if (parsed) setStructured(parsed);
         else setFallback(cached);
       }
     }
@@ -80,7 +77,7 @@ export default function CorrectorTool({ initialWord, activePair, onInputChange }
 
   const handleCorrect = useCallback(async () => {
     if (!input.trim() || loading || !activePair) return;
-    setLoading(true); setStructured(null); setFallback(null);
+    setLoading(true); setStructured(null); setFallback(null); setError(null);
     try {
       const level = "A2";
       const srcName = activePair.source_name;
@@ -107,22 +104,30 @@ ${enriched}
 Text: ${input.trim()}`;
       addToHistory(activePair.id, "corrector", input.trim());
       const response = await cachedAskAi("corrector", input.trim(), activePair.id, prompt);
-      const parsed = parseAiJson<CorrectorResult>(response);
-      if (parsed?.corrected) {
+      const parsed = readCorrection(response);
+      if (parsed) {
         setStructured(parsed);
       } else { setFallback(response); }
-    } catch (err) { setFallback(`${t("common.error")}: ${err}`); }
+    } catch (err) { setError({ title: t("common.aiFailed"), detail: String(err) }); }
     finally { setLoading(false); }
-  }, [input, loading, activePair]);
+  }, [input, loading, activePair, t]);
 
-  const handleCopy = () => { navigator.clipboard.writeText(structured?.corrected || ""); setCopied(true); setTimeout(() => setCopied(false), 2000); };
-  const handleKeyDown = (e: React.KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleCorrect(); } };
-  const scoreStyle = structured ? SCORE_STYLES[structured.score] || SCORE_STYLES.fair : null;
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(structured?.corrected || "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setError({ title: t("common.copyFailed"), detail: String(err) });
+    }
+  };
+  const handleKeyDown = (e: React.KeyboardEvent) => { if (isSubmitEnter(e) && !e.shiftKey) { e.preventDefault(); handleCorrect(); } };
+  const scoreStyle = structured ? SCORE_STYLES[structured.score] ?? null : null;
 
   return (
     <div className="space-y-4">
       <div className="relative" ref={historyRef}>
-        <textarea value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.corrector.inputPlaceholder")} rows={3} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 resize-none transition-colors" />
+        <textarea aria-label={t("tools.corrector.inputPlaceholder")} value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.corrector.inputPlaceholder")} rows={3} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 resize-none transition-colors" />
         {activePair && <RecentSearches tool="corrector" pairId={activePair.id} visible={showHistory && !input.trim()} onSelect={(q) => { handleInputChange(q); setShowHistory(false); }} />}
       </div>
       <div className="flex gap-2">
@@ -131,7 +136,7 @@ Text: ${input.trim()}`;
         </button>
         {activePair && (structured || fallback) && (
           <button onClick={() => {
-            clearToolHistory(activePair.id, "corrector");
+            forgetAnswers(activePair.id, "corrector");
             setStructured(null); setFallback(null); handleInputChange(""); useAppStore.getState().setToolResult("corrector", null);
           }} className="inline-flex items-center gap-2 px-4 py-2.5 border-2 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-amber-400 dark:hover:border-amber-500 rounded-lg text-sm font-medium transition-colors">
             <ChevronLeft size={16} />
@@ -140,7 +145,9 @@ Text: ${input.trim()}`;
         )}
       </div>
 
-      {!structured && !fallback && !loading && (
+      {error && <ErrorNote {...error} />}
+
+      {!structured && !fallback && !loading && !error && (
         <ExamplePreview loading={trExLoading} onClick={() => { handleInputChange(trEx(CORRECTOR_EXAMPLE.sampleInput)); }}>
           <div className="space-y-4">
             <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
@@ -181,7 +188,7 @@ Text: ${input.trim()}`;
               <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{t("tools.corrector.correctedVersion")}</span>
               <div className="flex items-center gap-2">
                 {scoreStyle && <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${scoreStyle.bg} ${scoreStyle.text}`}>{t(scoreStyle.labelKey)}</span>}
-                <button onClick={handleCopy} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">{copied ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} className="text-gray-500" />}</button>
+                <button onClick={handleCopy} aria-label={copied ? t("common.copied") : t("common.copy")} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">{copied ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} className="text-gray-500" />}</button>
               </div>
             </div>
             <p className="text-sm leading-relaxed text-gray-900 dark:text-white">{structured.corrected}</p>

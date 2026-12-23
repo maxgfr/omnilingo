@@ -14,16 +14,19 @@ import {
 } from "lucide-react";
 import { useFeaturePair } from "../lib/useFeaturePair";
 import { useAppStore, selectIsAiConfigured } from "../store/useAppStore";
+import { readExercises, readLesson } from "../lib/aiContent";
+import { isSubmitEnter } from "../lib/keyboard";
 import { formatMessage } from "../lib/markdown";
 import * as bridge from "../lib/bridge";
 import { QCM, FillBlank, TrueFalse } from "../components/Exercise";
+import ErrorNote from "../components/ui/ErrorNote";
 import Spinner from "../components/ui/Spinner";
 import PageHeader from "../components/ui/PageHeader";
 import SearchInput from "../components/ui/SearchInput";
 import ExamplePreview from "../components/ui/ExamplePreview";
 import { GRAMMAR_EXAMPLE } from "../lib/exampleData";
 import { useExampleTranslations } from "../lib/useExampleTranslations";
-import type { GrammarTopic, Exercise } from "../types";
+import type { GrammarTopic } from "../types";
 
 // Module-level cache to avoid reloading on tab switch
 let _grammarCache: { pairId: number; topics: GrammarTopic[] } | null = null;
@@ -92,6 +95,19 @@ export default function Grammar() {
   const [aiTopic, setAiTopic] = useState(cachedState?.aiTopic ?? "");
   const [aiLesson, setAiLesson] = useState<GrammarTopic | null>(null);
   const [generatingLesson, setGeneratingLesson] = useState(false);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Inline AI chat about the lesson shown
+  const [chatMessages, setChatMessages] = useState<{ role: string; content: string }[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+
+  // Saved as the AI wrote them: keep only those that can be shown and answered.
+  const exercises = useMemo(() => readExercises(selectedTopic?.exercises), [selectedTopic]);
 
   // AI translation of grammar example into the active target language
   const { tr: trEx, loading: trExLoading } = useExampleTranslations(
@@ -167,7 +183,7 @@ export default function Grammar() {
         setTopics(loadedTopics);
         restoreSelected(loadedTopics);
       })
-      .catch((err) => console.error("Failed to load grammar topics:", err))
+      .catch((err) => setError({ title: t("common.loadFailed"), detail: String(err) }))
       .finally(() => setLoading(false));
   }, [activePair]);
 
@@ -200,18 +216,28 @@ export default function Grammar() {
     setSelectedTopic(topic);
     setExerciseResults([]);
     setExercisesDone(false);
+    setSaved(false);
+    setError(null);
   }, []);
 
   const goBackToList = useCallback(() => {
     setSelectedTopic(null);
     setExerciseResults([]);
     setExercisesDone(false);
+    setSaved(false);
+    setConfirmDelete(false);
+    setShowChat(false);
+    setChatMessages([]);
+    setError(null);
     // Reload topics in case the user just saved or deleted one
     if (activePair) {
       _grammarCache = null; // invalidate cache
-      bridge.getGrammarTopics(activePair.id).then((t) => setTopics(t));
+      bridge
+        .getGrammarTopics(activePair.id)
+        .then(setTopics)
+        .catch((err) => setError({ title: t("common.loadFailed"), detail: String(err) }));
     }
-  }, [activePair]);
+  }, [activePair, t]);
 
   const handleExerciseAnswer = useCallback(
     (index: number, correct: boolean) => {
@@ -229,19 +255,20 @@ export default function Grammar() {
       // Check if all exercises are answered — this is purely a per-session
       // UX flag (drives the "well done / keep practicing" banner). No
       // persistence: completion tracking and SRS review have been removed.
-      const totalExercises = selectedTopic?.exercises?.length || 0;
+      const totalExercises = exercises.length;
       const answeredCount = newResults.filter((r) => r !== undefined).length;
       if (answeredCount >= totalExercises) {
         setExercisesDone(true);
       }
     },
-    [exerciseResults, selectedTopic, activePair],
+    [exerciseResults, exercises, selectedTopic, activePair],
   );
 
   // Generate grammar lesson with AI
   const handleGenerateLesson = useCallback(async () => {
     if (!activePair || !aiTopic.trim() || generatingLesson) return;
     setGeneratingLesson(true);
+    setError(null);
     try {
       const sourceName = activePair.source_name;
       const targetName = activePair.target_name;
@@ -272,27 +299,25 @@ Rules:
 - Examples must illustrate the rule clearly.
 - Be precise and pedagogical.`;
       const response = await bridge.askAi(prompt);
-      let jsonStr = response.trim();
-      if (jsonStr.startsWith("```")) {
-        jsonStr = jsonStr.replace(/^```\w*\n?/, "").replace(/```\s*$/, "").trim();
+      const lesson = readLesson(response, activePair.id);
+      if (!lesson) {
+        setError({ title: t("common.aiUnreadable") });
+        return;
       }
-      const parsed = JSON.parse(jsonStr) as GrammarTopic;
-      setAiLesson(parsed);
-      setSelectedTopic(parsed);
+      setAiLesson(lesson);
+      setSelectedTopic(lesson);
+      setSaved(false);
       setExerciseResults([]);
       setExercisesDone(false);
       setAiTopic("");
     } catch (err) {
-      console.error("Failed to generate AI lesson:", err);
+      setError({ title: t("common.aiFailed"), detail: String(err) });
     } finally {
       setGeneratingLesson(false);
     }
-  }, [activePair, aiTopic, generatingLesson]);
+  }, [activePair, aiTopic, generatingLesson, t]);
 
   // ── Save AI lesson to DB ──
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-
   const handleSaveLesson = useCallback(async () => {
     if (!activePair || !selectedTopic || saving) return;
     setSaving(true);
@@ -312,20 +337,21 @@ Rules:
       setSelectedTopic(updatedTopic);
       setAiLesson(null); // No longer "ai-generated"
       setSaved(true);
+      setError(null);
       // Reload topics
       _grammarCache = null;
-      const reloaded = await bridge.getGrammarTopics(activePair.id);
-      setTopics(reloaded);
+      bridge
+        .getGrammarTopics(activePair.id)
+        .then(setTopics)
+        .catch((err) => setError({ title: t("common.loadFailed"), detail: String(err) }));
     } catch (err) {
-      console.error("Failed to save lesson:", err);
+      setError({ title: t("common.saveFailed"), detail: String(err) });
     } finally {
       setSaving(false);
     }
-  }, [activePair, selectedTopic, saving]);
+  }, [activePair, selectedTopic, saving, t]);
 
   // ── Delete topic ──
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
   const handleDeleteTopic = useCallback(async () => {
     if (!activePair || !selectedTopic) return;
     try {
@@ -334,16 +360,11 @@ Rules:
       setConfirmDelete(false);
       goBackToList();
     } catch (err) {
-      console.error("Failed to delete topic:", err);
+      setError({ title: t("common.deleteFailed"), detail: String(err) });
     }
-  }, [activePair, selectedTopic, goBackToList]);
+  }, [activePair, selectedTopic, goBackToList, t]);
 
   // ── Inline AI chat ──
-  const [chatMessages, setChatMessages] = useState<{ role: string; content: string }[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatLoading, setChatLoading] = useState(false);
-  const [showChat, setShowChat] = useState(false);
-
   const handleChatSend = useCallback(async () => {
     if (!chatInput.trim() || chatLoading || !selectedTopic || !activePair) return;
     const userMsg = chatInput.trim();
@@ -351,6 +372,9 @@ Rules:
     const newMessages = [...chatMessages, { role: "user", content: userMsg }];
     setChatMessages(newMessages);
     setChatLoading(true);
+    // Not in the chat of another lesson opened meanwhile.
+    const reply = (message: { role: string; content: string }) =>
+      setChatMessages((prev) => (prev === newMessages ? [...prev, message] : prev));
 
     try {
       const systemPrompt = `You are a ${activePair.target_name} grammar tutor helping a ${activePair.source_name} speaker.
@@ -364,9 +388,9 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
         ...newMessages.slice(-10),
       ];
       const response = await bridge.askAiConversation(apiMessages);
-      setChatMessages((prev) => [...prev, { role: "assistant", content: response }]);
+      reply({ role: "assistant", content: response });
     } catch (err) {
-      setChatMessages((prev) => [...prev, { role: "assistant", content: `${t("common.error")}: ${err}` }]);
+      reply({ role: "assistant", content: `${t("common.error")}: ${err}` });
     } finally {
       setChatLoading(false);
     }
@@ -378,10 +402,12 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
   }
 
   // Empty state — just show AI generator (no icon/message clutter)
-  if (topics.length === 0 && !aiLesson) {
+  if (topics.length === 0 && !aiLesson && !selectedTopic) {
     return (
       <div className="space-y-6">
         <PageHeader title={t("grammar.title")} />
+
+        {error && <ErrorNote {...error} />}
 
         {/* AI Lesson Generator */}
         <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-900/10 p-4">
@@ -393,7 +419,8 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
               placeholder={t("grammar.topicPlaceholder")}
               value={aiTopic}
               onChange={(e) => setAiTopic(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleGenerateLesson()}
+              aria-label={t("grammar.topicPlaceholder")}
+              onKeyDown={(e) => isSubmitEnter(e) && handleGenerateLesson()}
               autoComplete="off"
               className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-all placeholder:text-gray-400"
             />
@@ -441,7 +468,6 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
 
   // Topic detail view (including AI-generated lessons)
   if (selectedTopic) {
-    const exercises = selectedTopic.exercises || [];
     const correctCount = exerciseResults.filter((r) => r === true).length;
     const totalExercises = exercises.length;
     const scorePercent =
@@ -557,7 +583,7 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
               )}
             </h3>
             <div className="space-y-6">
-              {exercises.map((exercise: Exercise, i: number) => (
+              {exercises.map((exercise, i) => (
                 <div
                   key={i}
                   className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5"
@@ -627,6 +653,8 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
           </div>
         )}
 
+        {error && <ErrorNote {...error} />}
+
         {/* Action buttons */}
         <div className="flex flex-wrap gap-3">
           {/* Back button — primary navigation action */}
@@ -657,7 +685,7 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
           {saved && (
             <span className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 rounded-xl text-sm font-semibold">
               <CheckCircle size={16} />
-              {t("common.save")}
+              {t("common.saved")}
             </span>
           )}
 
@@ -696,6 +724,8 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
             ) : (
               <button
                 onClick={() => setConfirmDelete(true)}
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-gray-400 hover:text-red-500 rounded-xl text-sm font-semibold transition-colors"
               >
                 <Trash2 size={16} />
@@ -738,12 +768,14 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
               <input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleChatSend()}
+                onKeyDown={(e) => isSubmitEnter(e) && handleChatSend()}
+                aria-label={t("grammar.askAboutTopic")}
                 placeholder={t("grammar.askAboutTopic")}
                 className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/40 placeholder:text-gray-400"
               />
               <button
                 onClick={handleChatSend}
+                aria-label={t("common.send")}
                 disabled={!chatInput.trim() || chatLoading}
                 className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white transition-colors disabled:opacity-50"
               >
@@ -761,6 +793,8 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
     <div className="space-y-6">
       <PageHeader title={t("grammar.title")} />
 
+      {error && <ErrorNote {...error} />}
+
       {/* AI Lesson Generator - always visible */}
       <div className="mb-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-900/10 p-4">
         <p className="text-sm font-medium text-amber-700 dark:text-amber-400 mb-2">
@@ -771,7 +805,8 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
             placeholder={t("grammar.topicPlaceholder")}
             value={aiTopic}
             onChange={(e) => setAiTopic(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleGenerateLesson()}
+            aria-label={t("grammar.topicPlaceholder")}
+              onKeyDown={(e) => isSubmitEnter(e) && handleGenerateLesson()}
             className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-all placeholder:text-gray-400"
           />
           <button

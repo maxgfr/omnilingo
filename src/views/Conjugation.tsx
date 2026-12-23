@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { compareAnswer } from "../lib/answers";
+import { readConjugations, readVerb } from "../lib/aiContent";
+import { isSubmitEnter } from "../lib/keyboard";
 import {
   Check,
   CheckCircle,
@@ -18,15 +21,12 @@ import { useAppStore, selectIsAiConfigured } from "../store/useAppStore";
 import * as bridge from "../lib/bridge";
 import type { Verb } from "../types";
 import PageHeader from "../components/ui/PageHeader";
+import ErrorNote from "../components/ui/ErrorNote";
 import ExamplePreview from "../components/ui/ExamplePreview";
 import { CONJUGATION_EXAMPLE } from "../lib/exampleData";
 import { useExampleTranslations } from "../lib/useExampleTranslations";
 
 type ViewMode = "table" | "practice";
-
-function normalizeForComparison(text: string): string {
-  return text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
 
 export default function Conjugation() {
   const { t } = useTranslation();
@@ -67,6 +67,7 @@ export default function Conjugation() {
   const [savedVerbs, setSavedVerbs] = useState<Verb[]>([]);
   const [loadingSavedVerbs, setLoadingSavedVerbs] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [listError, setListError] = useState<{ title: string; detail: string } | null>(null);
 
   // Load saved verbs whenever the active pair changes
   useEffect(() => {
@@ -78,7 +79,7 @@ export default function Conjugation() {
     bridge
       .getVerbs(activePair.id)
       .then((verbs) => setSavedVerbs(verbs))
-      .catch((err) => console.error("Failed to load saved verbs:", err))
+      .catch((err) => setListError({ title: t("common.loadFailed"), detail: String(err) }))
       .finally(() => setLoadingSavedVerbs(false));
   }, [activePair?.id]);
 
@@ -87,10 +88,11 @@ export default function Conjugation() {
     try {
       const verbs = await bridge.getVerbs(activePair.id);
       setSavedVerbs(verbs);
+      setListError(null);
     } catch (err) {
-      console.error("Failed to refresh saved verbs:", err);
+      setListError({ title: t("common.loadFailed"), detail: String(err) });
     }
-  }, [activePair]);
+  }, [activePair, t]);
 
   // ── Persist view state to Zustand cache ──────────────────────────
   useEffect(() => {
@@ -206,39 +208,10 @@ Rules:
 - If the input is not a real ${targetName} verb, respond with {"error":"not a verb"} and nothing else.`;
 
       const response = await bridge.askAi(prompt);
-      let jsonStr = response.trim();
-      if (jsonStr.startsWith("```")) {
-        jsonStr = jsonStr.replace(/^```\w*\n?/, "").replace(/```\s*$/, "").trim();
-      }
-      if (!jsonStr.startsWith("{")) {
-        const start = jsonStr.indexOf("{");
-        const end = jsonStr.lastIndexOf("}");
-        if (start !== -1 && end > start) {
-          jsonStr = jsonStr.slice(start, end + 1);
-        }
-      }
-      const parsed = JSON.parse(jsonStr) as Verb & { error?: string };
-      if (parsed.error) {
-        throw new Error(t("conjugation.notAVerb"));
-      }
-      if (!parsed.conjugations || typeof parsed.conjugations !== "object") {
-        throw new Error(t("conjugation.invalidAiResponse"));
-      }
-      const verbTenses = Object.keys(parsed.conjugations).filter(
-        (k) => parsed.conjugations[k] && Object.keys(parsed.conjugations[k]).length > 0,
-      );
-      if (verbTenses.length === 0) {
-        throw new Error(t("conjugation.noTensesFound"));
-      }
-      // Defensive defaults — the AI prompt asks for these fields but the
-      // model may omit them, which would later break the save flow (the
-      // Rust SaveVerbInput requires `is_separable: bool`, not Option<bool>,
-      // and the "save" button visibility check needs a numeric id < 0).
-      if (typeof parsed.id !== "number") parsed.id = -1;
-      if (typeof parsed.is_separable !== "boolean") parsed.is_separable = false;
-      if (parsed.examples == null || !Array.isArray(parsed.examples)) parsed.examples = null;
-      setCurrentVerb(parsed);
-      setCurrentTense(verbTenses[0]);
+      const verb = readVerb(response, activePair.id, aiVerbInput.trim());
+      if (typeof verb === "string") throw new Error(t(`conjugation.${verb}`));
+      setCurrentVerb(verb);
+      setCurrentTense(Object.keys(verb.conjugations)[0]);
       setAnswers({});
       setChecked(false);
       setRevealed(false);
@@ -292,7 +265,14 @@ Rules:
 
   // Load a previously saved verb back into the active conjugation view
   const handleSelectSavedVerb = useCallback((verb: Verb) => {
-    setCurrentVerb(verb);
+    // Saved as the AI wrote it: keep only what can be shown.
+    const conjugations = readConjugations(verb.conjugations);
+    if (Object.keys(conjugations).length === 0) {
+      setListError({ title: verb.infinitive, detail: t("conjugation.noTensesFound") });
+      return;
+    }
+    setListError(null);
+    setCurrentVerb({ ...verb, conjugations });
     setVerbSaved(true);
     setGenerationError(null);
     setSaveError(null);
@@ -300,11 +280,8 @@ Rules:
     setAnswers({});
     setChecked(false);
     setRevealed(false);
-    const verbTenses = Object.keys(verb.conjugations).filter(
-      (k) => verb.conjugations[k] && Object.keys(verb.conjugations[k]).length > 0,
-    );
-    setCurrentTense(verbTenses[0] ?? "");
-  }, []);
+    setCurrentTense(Object.keys(conjugations)[0]);
+  }, [t]);
 
   const handleDeleteSavedVerb = useCallback(async (verbId: number) => {
     if (!activePair) return;
@@ -318,9 +295,9 @@ Rules:
       }
       refreshSavedVerbs();
     } catch (err) {
-      console.error("Failed to delete verb:", err);
+      setListError({ title: t("common.deleteFailed"), detail: String(err) });
     }
-  }, [activePair, currentVerb, refreshSavedVerbs]);
+  }, [activePair, currentVerb, refreshSavedVerbs, t]);
 
   // ── Clear current verb (return to AI input + example preview) ───
   const handleClearVerb = useCallback(() => {
@@ -356,12 +333,6 @@ Rules:
     setRevealed(false);
   }
 
-  function isAnswerCorrect(person: string): boolean {
-    const expected = normalizeForComparison(correctAnswers[person] || "");
-    const given = normalizeForComparison(answers[person] || "");
-    return given === expected;
-  }
-
   // ── Render ───────────────────────────────────────────────────────
   if (!isAiConfigured) {
     return (
@@ -391,7 +362,8 @@ Rules:
             placeholder={t("conjugation.verbPlaceholder")}
             value={aiVerbInput}
             onChange={(e) => setAiVerbInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleGenerateVerb()}
+            onKeyDown={(e) => isSubmitEnter(e) && handleGenerateVerb()}
+            aria-label={t("conjugation.verbPlaceholder")}
             autoComplete="off"
             className="flex-1 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-all placeholder:text-gray-400"
           />
@@ -418,8 +390,10 @@ Rules:
         )}
       </div>
 
+      {listError && <ErrorNote {...listError} />}
+
       {/* Example preview when no verb generated yet AND no saved verbs */}
-      {!currentVerb && savedVerbs.length === 0 && !loadingSavedVerbs && (
+      {!currentVerb && !listError && savedVerbs.length === 0 && !loadingSavedVerbs && (
         <ExamplePreview
           loading={trExLoading}
           onClick={() => setAiVerbInput(trEx(CONJUGATION_EXAMPLE.infinitive))}
@@ -485,7 +459,8 @@ Rules:
                 ) : (
                   <button
                     onClick={() => setConfirmDeleteId(verb.id)}
-                    title={t("conjugation.deleteVerbConfirm")}
+                    title={t("common.delete")}
+                    aria-label={`${t("common.delete")}: ${verb.infinitive}`}
                     className="p-2 text-gray-400 hover:text-rose-500 transition-colors flex-shrink-0"
                   >
                     <Trash2 size={16} />
@@ -618,8 +593,7 @@ Rules:
                 {persons.map((person) => {
                   const userAnswer = answers[person] || "";
                   const expected = correctAnswers[person] || "";
-                  const correct = checked ? isAnswerCorrect(person) : null;
-                  const showCorrection = (checked || revealed) && correct === false;
+                  const result = checked && !revealed ? compareAnswer(expected, userAnswer) : null;
 
                   return (
                     <div key={person} className="flex items-center gap-3">
@@ -629,20 +603,30 @@ Rules:
                       <div className="flex-1 relative">
                         <input
                           type="text"
+                          aria-label={person}
+                          onKeyDown={(e) => isSubmitEnter(e) && persons.every((p) => answers[p]?.trim()) && handleCheck()}
+                          autoCapitalize="off"
                           value={revealed ? expected : userAnswer}
                           onChange={(e) => handleAnswerChange(person, e.target.value)}
                           disabled={checked || revealed}
                           autoComplete="off"
                           spellCheck={false}
                           className={`w-full px-3 py-2 rounded-lg border text-sm focus:outline-none focus:ring-2 transition-all ${
-                            correct === true
+                            result === "exact"
                               ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-900 dark:text-emerald-200 focus:ring-emerald-400/40"
-                              : correct === false
+                              : result === "accents"
+                              ? "border-amber-400 bg-amber-50 dark:bg-amber-900/20 text-amber-900 dark:text-amber-200 focus:ring-amber-400/40"
+                              : result === "wrong"
                                 ? "border-rose-400 bg-rose-50 dark:bg-rose-900/20 text-rose-900 dark:text-rose-200 focus:ring-rose-400/40"
                                 : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-amber-500/40 focus:border-amber-500"
                           }`}
                         />
-                        {showCorrection && (
+                        {result === "accents" && (
+                          <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                            {t("conjugation.checkAccents", { answer: expected })}
+                          </p>
+                        )}
+                        {result === "wrong" && (
                           <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
                             → {expected}
                           </p>

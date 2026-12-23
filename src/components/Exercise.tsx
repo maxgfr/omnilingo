@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { compareAnswer } from "../lib/answers";
+import { isSubmitEnter } from "../lib/keyboard";
 
 interface QCMProps {
   question: string;
@@ -62,7 +64,7 @@ export function FillBlank({ sentence, answer, hint, onAnswer }: FillBlankProps) 
   const { t } = useTranslation();
   const [value, setValue] = useState("");
   const [submitted, setSubmitted] = useState(false);
-  const isCorrect = value.trim().toLowerCase() === answer.toLowerCase();
+  const isCorrect = compareAnswer(answer, value) === "exact";
 
   const handleSubmit = () => {
     if (submitted || !value.trim()) return;
@@ -70,19 +72,24 @@ export function FillBlank({ sentence, answer, hint, onAnswer }: FillBlankProps) 
     onAnswer(isCorrect);
   };
 
-  const parts = sentence.split("___");
+  // Models draw the blank with any number of underscores, or forget it.
+  const [before, ...after] = sentence.split(/_{2,}/);
 
   return (
     <div className="space-y-3">
       <p className="font-medium text-gray-900 dark:text-white">
-        {parts[0]}
+        {before}
         <input
           type="text"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+          onKeyDown={(e) => isSubmitEnter(e) && handleSubmit()}
           disabled={submitted}
           placeholder={hint || "..."}
+          aria-label={hint || "..."}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
           className={`mx-1 px-2 py-1 border-2 rounded-md text-sm w-32 outline-none transition-colors ${
             submitted
               ? isCorrect
@@ -91,7 +98,7 @@ export function FillBlank({ sentence, answer, hint, onAnswer }: FillBlankProps) 
               : "border-gray-300 dark:border-gray-600 focus:border-amber-500 bg-white dark:bg-gray-800"
           } text-gray-900 dark:text-white`}
         />
-        {parts[1]}
+        {after.join("…")}
       </p>
       {!submitted && (
         <button

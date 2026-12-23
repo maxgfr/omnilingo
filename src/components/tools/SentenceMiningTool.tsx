@@ -4,24 +4,17 @@ import {
   Loader2, Pickaxe,
   ChevronLeft, AlertTriangle,
 } from "lucide-react";
-import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, clearToolHistory } from "../../lib/ai-cache";
+import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, forgetAnswers } from "../../lib/ai-cache";
 import type { LanguagePair } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
-import { parseAiJson, renderClickable } from "../../lib/markdown";
+import { readMinedSentences, type MinedSentence } from "../../lib/aiContent";
+import { renderClickable } from "../../lib/markdown";
 import ExamplePreview from "../ui/ExamplePreview";
 import RecentSearches from "../ui/RecentSearches";
 
 import { MINING_EXAMPLE, MINING_SAMPLE_INPUT } from "../../lib/exampleData";
 import { useExampleTranslations } from "../../lib/useExampleTranslations";
 import { levelColors } from "../../lib/wordUtils";
-
-interface MinedSentence {
-  sentence: string;
-  translation: string;
-  keyWords: { word: string; translation: string; level: string }[];
-  grammar: string;
-}
-
 
 interface ToolProps {
   onWordClick?: (word: string) => void;
@@ -72,8 +65,8 @@ export default function SentenceMiningTool({ onWordClick, activePair, initialWor
     if (initialWord && activePair) {
       const cached = getCachedResult("mining", initialWord, activePair.id);
       if (cached) {
-        const parsed = parseAiJson<MinedSentence[]>(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) setResult(parsed);
+        const parsed = readMinedSentences(cached);
+        if (parsed) setResult(parsed);
       }
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,11 +107,14 @@ ${enriched}
 Text to mine:
 ${input.trim()}`;
 
-      addToHistory(activePair.id, "mining", input.trim().slice(0, 50));
+      addToHistory(activePair.id, "mining", input.trim());
       const response = await cachedAskAi("mining", input.trim(), activePair.id, prompt);
-      const parsed = parseAiJson<MinedSentence[]>(response);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      const parsed = readMinedSentences(response);
+      if (parsed) {
         setResult(parsed);
+      } else {
+        forgetAnswers(activePair.id, "mining");
+        setError(t("common.aiUnreadable"));
       }
     } catch (err) {
       console.error(err);
@@ -126,7 +122,7 @@ ${input.trim()}`;
     } finally {
       setLoading(false);
     }
-  }, [input, loading, activePair]);
+  }, [input, loading, activePair, t]);
 
 
   return (
@@ -134,6 +130,7 @@ ${input.trim()}`;
       {/* Input */}
       <div className="relative">
         <textarea
+          aria-label={t("tools.mining.inputPlaceholder")}
           value={input}
           onChange={(e) => handleInputChange(e.target.value)}
           onFocus={() => !input.trim() && setShowHistory(true)}
@@ -158,7 +155,7 @@ ${input.trim()}`;
 
         {activePair && result && (
           <button onClick={() => {
-            clearToolHistory(activePair.id, "mining");
+            forgetAnswers(activePair.id, "mining");
             setResult(null); handleInputChange(""); useAppStore.getState().setToolResult("mining", null);
           }} className="inline-flex items-center gap-2 px-4 py-2.5 border-2 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-amber-400 dark:hover:border-amber-500 rounded-xl text-sm font-medium transition-colors">
             <ChevronLeft size={16} />

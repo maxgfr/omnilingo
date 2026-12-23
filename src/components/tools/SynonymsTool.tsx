@@ -2,17 +2,17 @@ import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Search, Loader2, ChevronLeft, BookOpen } from "lucide-react";
-import { cachedAskAi, addToHistory, getPromptContext, clearToolHistory } from "../../lib/ai-cache";
-import { renderClickable, parseAiJson, formatMessage } from "../../lib/markdown";
+import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, forgetAnswers } from "../../lib/ai-cache";
+import { readSynonyms, type Synonyms } from "../../lib/aiContent";
+import { isSubmitEnter } from "../../lib/keyboard";
+import { renderClickable, formatMessage } from "../../lib/markdown";
 import type { LanguagePair } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import ExamplePreview from "../ui/ExamplePreview";
 import RecentSearches from "../ui/RecentSearches";
+import ErrorNote from "../ui/ErrorNote";
 import { SYNONYMS_EXAMPLE } from "../../lib/exampleData";
 import { useExampleTranslations } from "../../lib/useExampleTranslations";
-
-interface SynonymEntry { word: string; register: string; definition: string; example: { source: string; target: string }; }
-interface SynonymsResult { synonyms: SynonymEntry[]; antonyms?: { word: string; definition: string }[]; }
 
 const REGISTER_STYLES: Record<string, string> = {
   formal: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400",
@@ -35,7 +35,7 @@ export default function SynonymsTool({ onWordClick, initialWord, activePair, onI
     onInputChange?.(value);
   };
   const cachedResult = useAppStore.getState().toolResultCache["synonyms"];
-  const [structured, setStructured] = useState<SynonymsResult | null>(() => {
+  const [structured, setStructured] = useState<Synonyms | null>(() => {
     if (cachedResult) try { const p = JSON.parse(cachedResult); return p.structured ?? null; } catch { return null; }
     return null;
   });
@@ -44,6 +44,7 @@ export default function SynonymsTool({ onWordClick, initialWord, activePair, onI
     return null;
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [showHistory, setShowHistory] = useState(false);
 
   // Translate example into the active target language
@@ -68,7 +69,7 @@ export default function SynonymsTool({ onWordClick, initialWord, activePair, onI
 
   const handleSearch = useCallback(async () => {
     if (!input.trim() || loading || !activePair) return;
-    setLoading(true); setStructured(null); setFallback(null);
+    setLoading(true); setStructured(null); setFallback(null); setError(null);
     try {
       const level = "A2";
       const srcName = activePair.source_name;
@@ -101,24 +102,29 @@ Rules:
 ${enriched}`;
       addToHistory(activePair.id, "synonyms", input.trim());
       const response = await cachedAskAi("synonyms", input.trim(), activePair.id, prompt);
-      const parsed = parseAiJson<SynonymsResult>(response);
-      if (parsed?.synonyms?.length) setStructured(parsed); else setFallback(response);
-    } catch (err) { setFallback(`${t("common.error")}: ${err}`); }
+      const parsed = readSynonyms(response);
+      if (parsed) setStructured(parsed); else setFallback(response);
+    } catch (err) { setError({ title: t("common.aiFailed"), detail: String(err) }); }
     finally { setLoading(false); }
-  }, [input, loading, activePair]);
+  }, [input, loading, activePair, t]);
 
-  useEffect(() => { if (initialWord) handleSearch(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Coming back to this page shows the last answer again; it never asks a new question.
+  useEffect(() => {
+    const cached = initialWord && activePair ? getCachedResult("synonyms", initialWord, activePair.id) : null;
+    const parsed = cached ? readSynonyms(cached) : null;
+    if (parsed && !structured && !fallback) setStructured(parsed);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleKeyDown = (e: React.KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); handleSearch(); } };
+  const handleKeyDown = (e: React.KeyboardEvent) => { if (isSubmitEnter(e)) { e.preventDefault(); handleSearch(); } };
   const handleResultClick = (e: React.MouseEvent) => { const el = (e.target as HTMLElement).closest("[data-clickable-word]"); if (el) { const w = el.getAttribute("data-clickable-word"); if (w && onWordClick) onWordClick(w); } };
 
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-3">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="relative flex-1 min-w-48">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.synonyms.inputPlaceholder")} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 pl-10 pr-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-colors" />
+          <input aria-label={t("tools.synonyms.inputPlaceholder")} value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.synonyms.inputPlaceholder")} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 pl-10 pr-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 transition-colors" />
           {activePair && <RecentSearches tool="synonyms" pairId={activePair.id} visible={showHistory && !input.trim()} onSelect={(q) => { handleInputChange(q); setShowHistory(false); }} />}
         </div>
         <button onClick={handleSearch} disabled={!input.trim() || loading} className="flex items-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
@@ -126,7 +132,7 @@ ${enriched}`;
         </button>
         {activePair && (structured || fallback) && (
           <button onClick={() => {
-            clearToolHistory(activePair.id, "synonyms");
+            forgetAnswers(activePair.id, "synonyms");
             setStructured(null); setFallback(null); handleInputChange(""); useAppStore.getState().setToolResult("synonyms", null);
           }} className="inline-flex items-center gap-2 px-4 py-2.5 border-2 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-amber-400 dark:hover:border-amber-500 rounded-lg text-sm font-medium transition-colors">
             <ChevronLeft size={16} />
@@ -135,7 +141,9 @@ ${enriched}`;
         )}
       </div>
 
-      {!structured && !fallback && !loading && (
+      {error && <ErrorNote {...error} />}
+
+      {!structured && !fallback && !loading && !error && (
         <ExamplePreview loading={trExLoading} onClick={() => { handleInputChange(trEx(SYNONYMS_EXAMPLE.sampleInput)); }}>
           <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
             <div className="divide-y divide-gray-100 dark:divide-gray-700">
@@ -173,6 +181,7 @@ ${enriched}`;
                       }}
                       className="p-1 rounded text-gray-400 hover:text-amber-500 transition-colors"
                       title={t("tools.synonyms.viewInDictionary")}
+                      aria-label={`${t("tools.synonyms.viewInDictionary")}: ${syn.word}`}
                     >
                       <BookOpen size={12} />
                     </button>
@@ -206,6 +215,7 @@ ${enriched}`;
                       }}
                       className="p-1 rounded text-gray-400 hover:text-amber-500 transition-colors"
                       title={t("tools.synonyms.viewInDictionary")}
+                      aria-label={`${t("tools.synonyms.viewInDictionary")}: ${ant.word}`}
                     >
                       <BookOpen size={12} />
                     </button>

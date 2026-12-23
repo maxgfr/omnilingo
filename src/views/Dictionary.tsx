@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import PageHeader from "../components/ui/PageHeader";
 import Spinner from "../components/ui/Spinner";
+import ErrorNote from "../components/ui/ErrorNote";
 
 import { useApp } from "../store/AppContext";
 import { useAppStore, selectIsAiConfigured } from "../store/useAppStore";
@@ -27,6 +28,8 @@ import { useExampleTranslations } from "../lib/useExampleTranslations";
 
 import { formatMessage } from "../lib/markdown";
 import { cachedAskAi, addToHistory } from "../lib/ai-cache";
+import { parseDbDate } from "../lib/dates";
+import { isSubmitEnter } from "../lib/keyboard";
 import * as bridge from "../lib/bridge";
 import type { DictionaryEntry } from "../types";
 
@@ -54,7 +57,7 @@ export default function Dictionary() {
   const [aiQuery, setAiQuery] = useState<string | null>(cachedState?.aiQuery ?? null);
   const [aiContent, setAiContent] = useState<string | null>(cachedState?.aiContent ?? null);
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; detail: string } | null>(null);
 
   // Save / delete UI state
   const [saving, setSaving] = useState(false);
@@ -106,7 +109,7 @@ export default function Dictionary() {
           if (restored) setSelected(restored);
         }
       })
-      .catch((err) => console.error("Failed to load dictionary entries:", err))
+      .catch((err) => setError({ title: t("common.loadFailed"), detail: String(err) }))
       .finally(() => setLoadingEntries(false));
   }, [activePair]);
 
@@ -126,10 +129,11 @@ export default function Dictionary() {
       const loaded = await bridge.getDictionaryEntries(activePair.id);
       _entriesCache = { pairId: activePair.id, entries: loaded };
       setEntries(loaded);
+      return loaded;
     } catch (err) {
-      console.error("Failed to refresh dictionary entries:", err);
+      setError({ title: t("common.loadFailed"), detail: String(err) });
     }
-  }, [activePair]);
+  }, [activePair, t]);
 
   // ── AI prompt builder ─────────────────────────────────────────────
   // Improved prompt: detects input language, requests IPA + part of speech,
@@ -191,17 +195,19 @@ Rules:
     if (!query || !activePair || aiLoading) return;
 
     // Step 1: if the user already saved this exact query, jump straight to it.
-    const existing = entries.find((e) => e.query.toLowerCase() === query.toLowerCase());
+    // Same case: in German "morgen" is tomorrow and "Morgen" the morning.
+    const existing = entries.find((e) => e.query === query);
     if (existing) {
       setSelected(existing);
       setAiQuery(null);
       setAiContent(null);
       setSaved(false);
+      setError(null);
       return;
     }
 
     setAiLoading(true);
-    setAiError(null);
+    setError(null);
     setAiContent(null);
     setSelected(null);
     setAiQuery(query);
@@ -211,11 +217,11 @@ Rules:
       const result = await cachedAskAi("dictionary", query, activePair.id, buildAiPrompt(query));
       setAiContent(result);
     } catch (err) {
-      setAiError(String(err));
+      setError({ title: t("common.aiFailed"), detail: String(err) });
     } finally {
       setAiLoading(false);
     }
-  }, [searchQuery, activePair, aiLoading, entries, buildAiPrompt]);
+  }, [searchQuery, activePair, aiLoading, entries, buildAiPrompt, t]);
 
   // ── Save AI lookup to DB ──────────────────────────────────────────
   const handleSave = useCallback(async () => {
@@ -224,9 +230,8 @@ Rules:
     try {
       const newId = await bridge.saveDictionaryEntry(activePair.id, aiQuery, aiContent);
       // Refresh list and transition to "viewing saved entry" mode
-      await refreshEntries();
-      const reloaded = await bridge.getDictionaryEntries(activePair.id);
-      const justSaved = reloaded.find((e) => e.id === newId);
+      const reloaded = await refreshEntries();
+      const justSaved = reloaded?.find((e) => e.id === newId);
       if (justSaved) {
         setSelected(justSaved);
         setAiQuery(null);
@@ -234,11 +239,11 @@ Rules:
       }
       setSaved(true);
     } catch (err) {
-      setAiError(String(err));
+      setError({ title: t("common.saveFailed"), detail: String(err) });
     } finally {
       setSaving(false);
     }
-  }, [activePair, aiQuery, aiContent, saving, refreshEntries]);
+  }, [activePair, aiQuery, aiContent, saving, refreshEntries, t]);
 
   // ── Delete saved entry ────────────────────────────────────────────
   const handleDelete = useCallback(async (entryId: number) => {
@@ -255,16 +260,16 @@ Rules:
       }
       setConfirmDeleteId(null);
     } catch (err) {
-      console.error("Failed to delete entry:", err);
+      setError({ title: t("common.deleteFailed"), detail: String(err) });
     }
-  }, [activePair, selected, refreshEntries]);
+  }, [activePair, selected, refreshEntries, t]);
 
   // ── Back to list ──────────────────────────────────────────────────
   const goBackToList = useCallback(() => {
     setSelected(null);
     setAiQuery(null);
     setAiContent(null);
-    setAiError(null);
+    setError(null);
     setSaved(false);
     setSearchQuery("");
   }, []);
@@ -332,14 +337,15 @@ Rules:
             <button
               onClick={() => speak(headword, activePair?.target_lang)}
               className="p-1 rounded-full text-gray-400 hover:text-amber-500 transition-colors"
-              title="Pronounce"
+              title={t("dictionary.pronounce")}
+              aria-label={t("dictionary.pronounce")}
             >
               <Volume2 size={18} />
             </button>
           </div>
           {selected && (
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-              {new Date(selected.created_at).toLocaleString()}
+              {parseDbDate(selected.created_at).toLocaleString()}
             </p>
           )}
         </div>
@@ -355,12 +361,7 @@ Rules:
         )}
 
         {/* AI error */}
-        {aiError && !aiLoading && (
-          <div className="flex items-center gap-3 p-3 rounded-lg bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800">
-            <AlertTriangle size={14} className="text-red-500 flex-shrink-0" />
-            <p className="text-xs text-red-700 dark:text-red-400">{aiError}</p>
-          </div>
-        )}
+        {error && !aiLoading && <ErrorNote {...error} />}
 
         {/* AI content card */}
         {content && !aiLoading && (
@@ -404,7 +405,7 @@ Rules:
           {saved && (
             <span className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 rounded-xl text-sm font-semibold">
               <CheckCircle size={16} />
-              {t("common.save")}
+              {t("common.saved")}
             </span>
           )}
 
@@ -429,7 +430,8 @@ Rules:
               <button
                 onClick={() => setConfirmDeleteId(selected.id)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-gray-400 hover:text-red-500 rounded-xl text-sm font-semibold transition-colors"
-                title={t("dictionary.deleteEntryConfirm")}
+                title={t("common.delete")}
+                aria-label={t("common.delete")}
               >
                 <Trash2 size={16} />
               </button>
@@ -447,15 +449,18 @@ Rules:
     <div className="space-y-6">
       <PageHeader title={t("dictionary.title")} subtitle={t("dictionary.lookupHint")} />
 
+      {error && <ErrorNote {...error} />}
+
       {/* Search bar with submit button */}
       <div className="relative">
         <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
         <input
           type="text"
+          aria-label={t("dictionary.searchPlaceholder")}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (isSubmitEnter(e)) {
               e.preventDefault();
               setShowHistory(false);
               handleLookup();
@@ -518,7 +523,7 @@ Rules:
                   {entry.query}
                 </span>
                 <span className="text-xs text-gray-400 dark:text-gray-500">
-                  {new Date(entry.created_at).toLocaleDateString()}
+                  {parseDbDate(entry.created_at).toLocaleDateString()}
                 </span>
               </button>
             ))}

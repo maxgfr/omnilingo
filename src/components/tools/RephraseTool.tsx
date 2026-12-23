@@ -1,17 +1,17 @@
 import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Copy, Check, ChevronLeft } from "lucide-react";
-import { cachedAskAi, addToHistory, getPromptContext, clearToolHistory } from "../../lib/ai-cache";
-import { parseAiJson, formatMessage } from "../../lib/markdown";
+import { cachedAskAi, getCachedResult, addToHistory, getPromptContext, forgetAnswers } from "../../lib/ai-cache";
+import { readRephrasing, type Rephrasing } from "../../lib/aiContent";
+import { isSubmitEnter } from "../../lib/keyboard";
+import { formatMessage } from "../../lib/markdown";
 import type { LanguagePair } from "../../types";
 import { useAppStore } from "../../store/useAppStore";
 import ExamplePreview from "../ui/ExamplePreview";
 import RecentSearches from "../ui/RecentSearches";
+import ErrorNote from "../ui/ErrorNote";
 import { REPHRASE_EXAMPLE } from "../../lib/exampleData";
 import { useExampleTranslations } from "../../lib/useExampleTranslations";
-
-interface RephraseAlternative { text: string; tone: string; note: string; }
-interface RephraseResult { alternatives: RephraseAlternative[]; }
 
 const TONE_STYLES: Record<string, { bg: string; text: string }> = {
   formal: { bg: "bg-blue-100 dark:bg-blue-900/30", text: "text-blue-700 dark:text-blue-400" },
@@ -25,6 +25,11 @@ const TONE_STYLES: Record<string, { bg: string; text: string }> = {
   neutral: { bg: "bg-gray-100 dark:bg-gray-700", text: "text-gray-600 dark:text-gray-400" },
 };
 
+/** Other tones are another question, so another entry in the cache. */
+function toneKey(tones: Set<string>): string {
+  return tones.size > 0 ? ` [${[...tones].sort().join(", ")}]` : "";
+}
+
 interface ToolProps { onWordClick?: (word: string) => void; initialWord?: string; activePair?: LanguagePair | null; onInputChange?: (value: string) => void; }
 
 export default function RephraseTool({ initialWord, activePair, onInputChange }: ToolProps) {
@@ -36,7 +41,7 @@ export default function RephraseTool({ initialWord, activePair, onInputChange }:
     onInputChange?.(value);
   };
   const cachedResult = useAppStore.getState().toolResultCache["rephrase"];
-  const [structured, setStructured] = useState<RephraseResult | null>(() => {
+  const [structured, setStructured] = useState<Rephrasing | null>(() => {
     if (cachedResult) try { const p = JSON.parse(cachedResult); return p.structured ?? null; } catch { return null; }
     return null;
   });
@@ -45,6 +50,7 @@ export default function RephraseTool({ initialWord, activePair, onInputChange }:
     return null;
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
 
   useEffect(() => {
     if (structured || fallback) {
@@ -66,7 +72,7 @@ export default function RephraseTool({ initialWord, activePair, onInputChange }:
 
   const handleRephrase = useCallback(async () => {
     if (!input.trim() || loading || !activePair) return;
-    setLoading(true); setStructured(null); setFallback(null);
+    setLoading(true); setStructured(null); setFallback(null); setError(null);
     try {
       const level = "A2";
       const srcName = activePair.source_name;
@@ -93,14 +99,19 @@ ${enriched}
 
 Original text: ${input.trim()}`;
       addToHistory(activePair.id, "rephrase", input.trim());
-      const response = await cachedAskAi("rephrase", input.trim(), activePair.id, prompt);
-      const parsed = parseAiJson<RephraseResult>(response);
-      if (parsed?.alternatives?.length) setStructured(parsed); else setFallback(response);
-    } catch (err) { setFallback(`${t("common.error")}: ${err}`); }
+      const response = await cachedAskAi("rephrase", `${input.trim()}${toneKey(selectedTones)}`, activePair.id, prompt);
+      const parsed = readRephrasing(response);
+      if (parsed) setStructured(parsed); else setFallback(response);
+    } catch (err) { setError({ title: t("common.aiFailed"), detail: String(err) }); }
     finally { setLoading(false); }
-  }, [input, loading, activePair, selectedTones]);
+  }, [input, loading, activePair, selectedTones, t]);
 
-  useEffect(() => { if (initialWord) handleRephrase(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Coming back to this page shows the last answer again; it never asks a new question.
+  useEffect(() => {
+    const cached = initialWord && activePair ? getCachedResult("rephrase", initialWord, activePair.id) : null;
+    const parsed = cached ? readRephrasing(cached) : null;
+    if (parsed && !structured && !fallback) setStructured(parsed);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const highlightDiff = (original: string, rephrased: string): React.ReactNode => {
     const origWords = original.split(/\s+/);
@@ -120,13 +131,21 @@ Original text: ${input.trim()}`;
     });
   };
 
-  const handleCopy = (text: string, idx: number) => { navigator.clipboard.writeText(text); setCopiedIdx(idx); setTimeout(() => setCopiedIdx(null), 2000); };
-  const handleKeyDown = (e: React.KeyboardEvent) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleRephrase(); } };
+  const handleCopy = async (text: string, idx: number) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 2000);
+    } catch (err) {
+      setError({ title: t("common.copyFailed"), detail: String(err) });
+    }
+  };
+  const handleKeyDown = (e: React.KeyboardEvent) => { if (isSubmitEnter(e) && !e.shiftKey) { e.preventDefault(); handleRephrase(); } };
 
   return (
     <div className="space-y-4">
       <div className="relative">
-        <textarea value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.rephrase.inputPlaceholder")} rows={3} maxLength={500} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 resize-none transition-colors" />
+        <textarea aria-label={t("tools.rephrase.inputPlaceholder")} value={input} onChange={(e) => handleInputChange(e.target.value)} onKeyDown={handleKeyDown} onFocus={() => !input.trim() && setShowHistory(true)} onBlur={() => setTimeout(() => setShowHistory(false), 150)} placeholder={t("tools.rephrase.inputPlaceholder")} rows={3} maxLength={500} autoComplete="off" className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 resize-none transition-colors" />
         <div className="flex justify-end">
           <span className={`text-xs ${input.length > 450 ? (input.length >= 500 ? "text-red-500" : "text-amber-500") : "text-gray-400"}`}>
             {input.length}/500
@@ -138,6 +157,7 @@ Original text: ${input.trim()}`;
         {Object.entries(TONE_STYLES).map(([tone, style]) => (
           <button
             key={tone}
+            aria-pressed={selectedTones.has(tone)}
             onClick={() => setSelectedTones(prev => {
               const next = new Set(prev);
               if (next.has(tone)) next.delete(tone);
@@ -160,7 +180,7 @@ Original text: ${input.trim()}`;
         </button>
         {activePair && (structured || fallback) && (
           <button onClick={() => {
-            clearToolHistory(activePair.id, "rephrase");
+            forgetAnswers(activePair.id, "rephrase");
             setStructured(null); setFallback(null); handleInputChange(""); useAppStore.getState().setToolResult("rephrase", null);
           }} className="inline-flex items-center gap-2 px-4 py-2.5 border-2 border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-amber-400 dark:hover:border-amber-500 rounded-lg text-sm font-medium transition-colors">
             <ChevronLeft size={16} />
@@ -169,7 +189,9 @@ Original text: ${input.trim()}`;
         )}
       </div>
 
-      {!structured && !fallback && !loading && (
+      {error && <ErrorNote {...error} />}
+
+      {!structured && !fallback && !loading && !error && (
         <ExamplePreview loading={trExLoading} onClick={() => { handleInputChange(trEx(REPHRASE_EXAMPLE.sampleInput)); }}>
           <div className="space-y-3">
             {REPHRASE_EXAMPLE.alternatives.map((alt, i) => {
@@ -189,9 +211,9 @@ Original text: ${input.trim()}`;
       )}
 
       {structured && (() => {
-        const displayAlternatives = structured.alternatives.filter(
-          alt => selectedTones.size === 0 || selectedTones.has(alt.tone)
-        );
+        const matching = structured.alternatives.filter((alt) => selectedTones.has(alt.tone));
+        // The model may name a tone in its own way: never show nothing for that.
+        const displayAlternatives = matching.length > 0 ? matching : structured.alternatives;
         return (
           <div className="space-y-3">
             {displayAlternatives.map((alt, i) => {
@@ -207,7 +229,7 @@ Original text: ${input.trim()}`;
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 italic">{alt.note}</p>
                     </div>
                     <div className="flex flex-col gap-1 flex-shrink-0">
-                      <button onClick={() => handleCopy(alt.text, i)} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">{copiedIdx === i ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} className="text-gray-400" />}</button>
+                      <button onClick={() => handleCopy(alt.text, i)} aria-label={copiedIdx === i ? t("common.copied") : t("common.copy")} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">{copiedIdx === i ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} className="text-gray-400" />}</button>
                     </div>
                   </div>
                 </div>

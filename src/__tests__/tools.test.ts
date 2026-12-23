@@ -167,12 +167,22 @@ describe("AI cache", () => {
     expect(getCachedResult("tool", "old", 1)).toBeNull();
   });
 
-  it("getCachedResult is case-insensitive on input", async () => {
+  it("getCachedResult ignores the spaces around the input but not its case", async () => {
     const { getCachedResult } = await import("../lib/ai-cache");
-    const key = "omnilingo-ai-cache-tool-1-haus";
-    sessionStorage.setItem(key, JSON.stringify({ result: "ok", timestamp: Date.now() }));
-    expect(getCachedResult("tool", "Haus", 1)).toBe("ok");
-    expect(getCachedResult("tool", "HAUS", 1)).toBe("ok");
+    const key = "omnilingo-ai-cache-tool-1-Morgen";
+    sessionStorage.setItem(key, JSON.stringify({ result: "the morning", timestamp: Date.now() }));
+    expect(getCachedResult("tool", " Morgen ", 1)).toBe("the morning");
+    expect(getCachedResult("tool", "morgen", 1)).toBeNull();
+  });
+
+  it("forgetAnswers keeps the recent searches", async () => {
+    const { addToHistory, getSearchHistory, forgetAnswers } = await import("../lib/ai-cache");
+    const key = "omnilingo-ai-cache-rephrase-1-test";
+    sessionStorage.setItem(key, JSON.stringify({ result: "cached", timestamp: Date.now() }));
+    addToHistory(1, "rephrase", "test");
+    forgetAnswers(1, "rephrase");
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(getSearchHistory(1)).toHaveLength(1);
   });
 
   it("clearToolHistory removes specific tool history", async () => {
