@@ -68,6 +68,7 @@ src-tauri/
     009_remove_freedict.sql
     010_dictionary_entries.sql
     011_sealed_ai_key.sql
+    012_codex_model.sql
 
 memory/                      Markdown progression files
 ```
@@ -120,13 +121,14 @@ The router handles non-streaming `ask_ai` and multi-turn `ask_ai_conversation` c
 
 ## Database
 
-`db.rs::init_database(base_dir)` opens `{base_dir}/omnilingo.db`, enables WAL mode and `foreign_keys`, registers a custom `unaccent()` SQL function (legacy — kept for any future text-normalization need), then runs the 11 ordered migrations in `migrations/`. Schema versioning lives in a `schema_version` table; each migration is applied with its version number in one transaction (no `BEGIN` / `COMMIT` in the files), so an interrupted one starts again.
+`db.rs::init_database(base_dir)` opens `{base_dir}/omnilingo.db`, enables WAL mode and `foreign_keys`, registers a custom `unaccent()` SQL function (legacy — kept for any future text-normalization need), then runs the 12 ordered migrations in `migrations/`. Schema versioning lives in a `schema_version` table; each migration is applied with its version number in one transaction (no `BEGIN` / `COMMIT` in the files), so an interrupted one starts again. When a pending migration contains `DROP TABLE` or `DROP COLUMN`, the whole database is first copied to `omnilingo-before-update-<date>-v<version>.db`; without that copy no migration runs.
 
 Notable migrations:
 - `008_drop_srs.sql` dropped the `srs_cards` table (the old vocabulary flashcard SRS). The `grammar_progress` and `grammar_srs` tables still exist but are no longer read or written — completion tracking and SRS scheduling were removed from the Grammar feature.
 - `009_remove_freedict.sql` dropped `dictionary_packs`, `words`, `words_fts` (+ its 3 triggers), `favorites`, `favorite_lists`, `favorite_list_items`. The Dictionary feature is now AI-only and no local word storage is needed.
 - `011_sealed_ai_key.sql` holds the AI key sealed with the system credential manager.
-- `010_dictionary_entries.sql` added `dictionary_entries`: AI dictionary results the user explicitly saves (one row per pair + query, re-saving overwrites).
+- `012_codex_model.sql` clears a Codex model that Settings had filled in by itself.
+- `010_dictionary_entries.sql` added `dictionary_entries`: AI dictionary results the user explicitly saves (one row per pair + query; another content replaces it only when the user asks).
 
 The active live tables are: `language_pairs`, `settings`, `grammar_topics`, `verbs`, `dictionary_entries`, `sessions`, `errors`, `chat_messages`, `conversation_scenarios`, `conversation_sessions`, `daily_stats`, `schema_version` (+ the unused `grammar_progress` / `grammar_srs`).
 
