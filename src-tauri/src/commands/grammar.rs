@@ -114,11 +114,51 @@ pub fn delete_grammar_topic(
     topic_id: String,
     pair_id: i64,
 ) -> Result<(), String> {
-    let db = state.db();
-    db.execute(
+    delete_topic(&state.db(), &topic_id, pair_id).map_err(|e| e.to_string())
+}
+
+/// With the progress that earlier versions recorded for it: its link to the lesson
+/// would refuse the deletion.
+fn delete_topic(db: &rusqlite::Connection, topic_id: &str, pair_id: i64) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    for sql in [
+        "DELETE FROM grammar_progress WHERE topic_id IN
+             (SELECT id FROM grammar_topics WHERE id = ?1 AND language_pair_id = ?2)",
+        "DELETE FROM grammar_srs WHERE topic_id = ?1 AND language_pair_id = ?2",
         "DELETE FROM grammar_topics WHERE id = ?1 AND language_pair_id = ?2",
-        rusqlite::params![topic_id, pair_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    ] {
+        tx.execute(sql, rusqlite::params![topic_id, pair_id])?;
+    }
+    tx.commit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_topic;
+
+    #[test]
+    fn deletes_a_lesson_completed_in_an_earlier_version() {
+        let db = crate::db::in_memory();
+        db.execute_batch(
+            "INSERT INTO language_pairs (id, source_lang, target_lang, source_name, target_name, source_flag, target_flag)
+             VALUES (1, 'en', 'de', 'English', 'German', '', '');
+             INSERT INTO grammar_topics (id, language_pair_id, level, display_order, title, explanation)
+             VALUES ('dativ', 1, 'A2', 1, 'Dativ', ''), ('perfekt', 1, 'A2', 2, 'Perfekt', '');
+             INSERT INTO grammar_progress (topic_id, language_pair_id, completed) VALUES ('dativ', 1, 1), ('perfekt', 1, 1);",
+        )
+        .unwrap();
+        delete_topic(&db, "dativ", 1).unwrap();
+        let left: (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM grammar_topics), (SELECT COUNT(*) FROM grammar_progress)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(left, (1, 1));
+        // Not the lesson of this pair: nothing goes, not even its progress.
+        delete_topic(&db, "perfekt", 2).unwrap();
+        let progress: i64 = db.query_row("SELECT COUNT(*) FROM grammar_progress", [], |row| row.get(0)).unwrap();
+        assert_eq!(progress, 1);
+    }
 }
