@@ -282,7 +282,9 @@ export default function Settings() {
   const handleProviderChange = (provider: string) => {
     if (needsKey(newProvider)) keysByProvider.current[newProvider] = newApiKey;
     if (needsKey(provider)) {
-      setNewApiKey(keysByProvider.current[provider] ?? (needsKey(newProvider) ? "" : newApiKey));
+      // Saved with a provider that needs none, a key may be for any other: it is shown then.
+      const owned = Object.values(keysByProvider.current).includes(newApiKey);
+      setNewApiKey(keysByProvider.current[provider] ?? (owned ? "" : newApiKey));
     }
     setNewProvider(provider);
     const p = availableProviders.find((pr) => pr.value === provider);

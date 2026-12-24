@@ -262,6 +262,21 @@ describe("settings", () => {
     expect(key()).toBe("first-key");
   });
 
+  it("does not offer it either by way of a provider without a key", async () => {
+    const { container } = open(Settings, {
+      get_ai_settings_cmd: () => ({ provider: "openai", api_key: "first-key", model: "gpt-4o" }),
+    });
+    await screen.findByText("Save");
+    const provider = container.querySelector("select")!;
+    const key = () => container.querySelector<HTMLInputElement>('input[type="password"]')!.value;
+    fireEvent.change(provider, { target: { value: "codex" } });
+    fireEvent.change(provider, { target: { value: "anthropic" } });
+    expect(key()).toBe("");
+    fireEvent.change(provider, { target: { value: "codex" } });
+    fireEvent.change(provider, { target: { value: "openai" } });
+    expect(key()).toBe("first-key");
+  });
+
   it("does not choose a model for Codex", async () => {
     const { container } = open(Settings);
     await screen.findByText("Save");
