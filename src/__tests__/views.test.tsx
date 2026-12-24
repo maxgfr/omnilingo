@@ -531,6 +531,27 @@ describe("grammar", () => {
     expect(screen.getByText("dem").closest("button")!.disabled).toBe(false);
   });
 
+  it("does not go on with the questions asked about another lesson", async () => {
+    const saved = { ...JSON.parse(lesson("Dativ")), id: "12", language_pair_id: pairId, display_order: 1, title_source: null };
+    let answer = (_text: string) => {};
+    open(Grammar, {
+      get_grammar_topics: () => [saved],
+      ask_ai: ({ prompt }) =>
+        String(prompt).includes('about "Perfekt"') ? new Promise<string>((resolve) => { answer = resolve; }) : "",
+      ask_ai_conversation: () => "After mit.",
+    });
+    await generate("Perfekt");
+    fireEvent.click(screen.getByText("Dativ"));
+    fireEvent.click(await screen.findByText("Ask a question"));
+    const field = screen.getByLabelText<HTMLInputElement>("Ask a question about this lesson...");
+    fireEvent.change(field, { target: { value: "When?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByText("After mit.");
+    answer(lesson("Perfekt"));
+    await screen.findByText("About Perfekt");
+    expect(screen.queryByText("After mit.")).toBeNull();
+  });
+
   it("says when the AI answered something that is not a lesson", async () => {
     open(Grammar, { ask_ai: () => "I cannot help with that." });
     await generate("Perfekt");

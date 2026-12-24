@@ -302,6 +302,7 @@ Rules:
       setSaved(false);
       setExerciseResults([]);
       setExercisesDone(false);
+      setChatMessages([]);
       setAiTopic("");
     } catch (err) {
       setError({ title: t("common.aiFailed"), detail: String(err) });
