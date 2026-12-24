@@ -339,6 +339,7 @@ mod tests {
         assert_eq!(cards, 1);
         drop(copy);
         assert!(!dir.join("omnilingo-before-update.tmp").exists());
+        drop(conn); // Windows removes no file that is open.
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
