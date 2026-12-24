@@ -43,8 +43,13 @@ fn keep_copy(conn: &Connection, dir: &Path, version: i64) -> Result<(), String> 
     if unfinished.exists() {
         std::fs::remove_file(&unfinished).map_err(|e| e.to_string())?;
     }
+    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()]).map_err(|e| e.to_string())?;
+    // Another window of the app did the update since `version` was read, and kept its own copy:
+    // this one no longer has what was removed, and must not take its place.
+    if get_schema_version(&Connection::open(&unfinished).map_err(|e| e.to_string())?)? != version {
+        return std::fs::remove_file(&unfinished).map_err(|e| e.to_string());
+    }
     let write = || -> rusqlite::Result<String> {
-        conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])?;
         let copy = Connection::open(&unfinished)?;
         copy.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA secure_delete=ON;")?;
         if has_column(&copy, "settings", "ai_api_key")? {
@@ -317,6 +322,23 @@ mod tests {
         drop(copy);
         let bytes = std::fs::read(&kept[0]).unwrap();
         assert!(!bytes.windows(17).any(|part| part == b"dummy-example-key"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The app was opened twice: the other window did the update after this one read the version.
+    #[test]
+    fn keeps_the_copy_when_another_window_did_the_update_first() {
+        let dir = saved_with_flashcards("twice");
+        let conn = init_database(&dir).unwrap();
+        keep_copy(&conn, &dir, 7).unwrap();
+
+        let kept = copies(&dir);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let copy = Connection::open(&kept[0]).unwrap();
+        let cards: i64 = copy.query_row("SELECT COUNT(*) FROM srs_cards", [], |row| row.get(0)).unwrap();
+        assert_eq!(cards, 1);
+        drop(copy);
+        assert!(!dir.join("omnilingo-before-update.tmp").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
