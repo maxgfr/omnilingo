@@ -520,17 +520,23 @@ fn extract_json_array(response: &str) -> Result<String, String> {
 
 // ─── Provider implementations ────────────────────────────────────────────────
 
+/// Where a CLI is looked for: an app opened from the Finder or a menu has not the PATH of a shell.
+fn cli_candidates(name: &str, home: &str) -> Vec<String> {
+    vec![
+        name.to_string(),
+        format!("/opt/homebrew/bin/{name}"),
+        format!("/usr/local/bin/{name}"),
+        format!("{home}/.npm-global/bin/{name}"),
+        format!("{home}/.local/bin/{name}"),
+    ]
+}
+
 async fn call_claude_cli(model: &str, prompt: &str, cwd: &std::path::Path) -> Result<String, String> {
     let cwd = cwd.to_path_buf();
     let prompt = prompt.to_string();
     let model = model.to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        let candidates = [
-            "claude".to_string(),
-            "/opt/homebrew/bin/claude".to_string(),
-            "/usr/local/bin/claude".to_string(),
-            format!("{}/.npm-global/bin/claude", std::env::var("HOME").unwrap_or_default()),
-        ];
+        let candidates = cli_candidates("claude", &std::env::var("HOME").unwrap_or_default());
         let mut last_err = String::new();
         for bin in &candidates {
             match std::process::Command::new(bin)
@@ -572,12 +578,7 @@ async fn call_codex_cli(model: &str, prompt: &str, cwd: &std::path::Path) -> Res
     let cwd = cwd.to_path_buf();
     let args = codex_args(model, prompt);
     tauri::async_runtime::spawn_blocking(move || {
-        let candidates = [
-            "codex".to_string(),
-            "/opt/homebrew/bin/codex".to_string(),
-            "/usr/local/bin/codex".to_string(),
-            format!("{}/.npm-global/bin/codex", std::env::var("HOME").unwrap_or_default()),
-        ];
+        let candidates = cli_candidates("codex", &std::env::var("HOME").unwrap_or_default());
         let mut last_err = String::new();
         for bin in &candidates {
             match std::process::Command::new(bin)
@@ -847,6 +848,13 @@ mod tests {
         ]);
         assert_eq!(text_blocks(&content).as_deref(), Some("OK"));
         assert_eq!(text_blocks(&serde_json::json!([])), None);
+    }
+
+    #[test]
+    fn a_cli_is_looked_for_where_its_own_installer_puts_it() {
+        let candidates = cli_candidates("claude", "/home/me");
+        assert_eq!(candidates[0], "claude");
+        assert!(candidates.contains(&"/home/me/.local/bin/claude".to_string()));
     }
 
     #[test]
