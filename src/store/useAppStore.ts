@@ -35,6 +35,8 @@ export interface SavedConversation {
   saving: Promise<void>;
   /** An answer of the AI is on its way. */
   waiting: boolean;
+  /** Its evaluation is on its way: it comes once, and is not saved. */
+  evaluating?: boolean;
 }
 
 interface ConversationCache {

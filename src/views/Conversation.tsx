@@ -235,6 +235,9 @@ export default function Conversation() {
   // ---- "scenario-3" or "session-3" while its deletion waits for a confirmation ----
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
+  // ---- Leaving while the evaluation is on its way waits for a confirmation ----
+  const [confirmLeave, setConfirmLeave] = useState(false);
+
   // ---- Configurable exchange limit ----
   const [exchangeLimit] = useState(8);
 
@@ -335,9 +338,17 @@ export default function Conversation() {
         if (conversationCache?.saved !== conversation.current) return;
         setMessages(conversationCache.messages as Message[]);
         setLoading(conversation.current.waiting);
+        if (conversationCache.evaluation) {
+          setEvaluation(conversationCache.evaluation);
+          setScreen("evaluation");
+        }
       }),
     [],
   );
+
+  useEffect(() => {
+    if (!loading) setConfirmLeave(false);
+  }, [loading]);
 
   // ---- Auto-scroll ----
   useEffect(() => {
@@ -451,6 +462,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
   // ---- Wait for the AI, one answer at a time, even after leaving the page ----
   const setWaiting = useCallback((conv: SavedConversation, waiting: boolean) => {
     conv.waiting = waiting;
+    if (!waiting) conv.evaluating = false;
     if (conversation.current === conv) setLoading(waiting);
     const cache = useAppStore.getState().conversationCache;
     if (cache?.saved === conv) useAppStore.getState().setConversationCache({ ...cache });
@@ -637,6 +649,11 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         if (result) {
           setEvaluation(result);
           setScreen("evaluation");
+          // Shown when the user comes back, if they went to another page.
+          const cache = useAppStore.getState().conversationCache;
+          if (cache?.saved === conv) {
+            useAppStore.getState().setConversationCache({ ...cache, evaluation: result, screen: "evaluation" });
+          }
         } else {
           setNotice({ failed: true, title: t("conversation.evaluationFailed") });
         }
@@ -674,6 +691,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
 
       if (newExchangeCount >= exchangeLimit) {
         // Final response then evaluate
+        conv.evaluating = true;
         const responsePrompt =
           buildScenarioSystemPrompt(role, newMessages, selectedCustomScenario) +
           correctionSuffix +
@@ -724,6 +742,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
     if (!said(messages).some((m) => m.role === "user")) return;
     const conv = conversation.current;
     setNotice(null);
+    conv.evaluating = true;
     setWaiting(conv, true);
     save(conv, "scenario", getActiveScenarioTitle(), messages, selectedCustomScenario?.id ?? null);
     await evaluate(conv, getActiveScenarioRole(), messages);
@@ -1342,7 +1361,7 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
-              onClick={goHome}
+              onClick={() => (conversation.current.evaluating ? setConfirmLeave(true) : goHome())}
               aria-label={t("common.back")}
               className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             >
@@ -1434,6 +1453,18 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
         )}
 
         {noticeBox && <div className="mt-3">{noticeBox}</div>}
+
+        {confirmLeave && (
+          <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/10 text-sm text-amber-800 dark:text-amber-300">
+            <p className="flex-1 min-w-48">{t("conversation.leaveEvaluation")}</p>
+            <button onClick={goHome} className="font-medium underline">
+              {t("conversation.leave")}
+            </button>
+            <button onClick={() => setConfirmLeave(false)} className="font-medium underline">
+              {t("common.cancel")}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Messages */}

@@ -299,6 +299,8 @@
     "exported": "Saved to {{path}}",
     "exportFailed": "The conversation could not be exported",
     "evaluationFailed": "The evaluation could not be read. Try again.",
+    "leaveEvaluation": "The evaluation is on its way. If you leave this conversation now, it is lost.",
+    "leave": "Leave",
     "deleteSessionConfirm": "Delete this conversation?",
     "deleteScenarioConfirm": "Delete this scenario?",
     "scenarioIcon": "Icon"

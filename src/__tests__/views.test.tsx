@@ -246,6 +246,55 @@ describe("conversation", () => {
     await waitFor(() => expect(container.textContent).toContain("the disk is full"));
   });
 
+  describe("being evaluated", () => {
+    let evaluated = () => {};
+
+    async function evaluateOne() {
+      const page = open(Conversation, {
+        save_conversation_session: () => 7,
+        ask_ai: ({ prompt }) =>
+          String(prompt).includes("Evaluate the STUDENT")
+            ? new Promise<string>((resolve) => { evaluated = () => resolve('{"fluency": 3, "grammar": 3, "vocabulary": 3, "corrections": [], "summary": "Well done"}'); })
+            : "Guten Abend.",
+      });
+      fireEvent.click(screen.getByText("At the Restaurant"));
+      await screen.findByText("Guten Abend.");
+      say("Einen Tisch, bitte.");
+      await waitFor(() => expect(screen.getAllByText("Guten Abend.")).toHaveLength(2));
+      fireEvent.click(await screen.findByText("End & evaluate"));
+      await waitFor(() => expect(calls("ask_ai").filter(({ prompt }) => String(prompt).includes("Evaluate the STUDENT"))).toHaveLength(1));
+      return page;
+    }
+
+    const again = () => render(<AppProvider><MemoryRouter><Conversation /></MemoryRouter></AppProvider>);
+
+    it("shows the evaluation that arrived on another page", async () => {
+      (await evaluateOne()).unmount();
+      evaluated();
+      await waitFor(() => expect(useAppStore.getState().conversationCache?.saved?.waiting).toBe(false));
+      again();
+      await screen.findByText("Well done");
+    });
+
+    it("shows the evaluation that arrives after coming back", async () => {
+      (await evaluateOne()).unmount();
+      again();
+      await screen.findAllByText("Guten Abend.");
+      evaluated();
+      await screen.findByText("Well done");
+    });
+
+    it("is left only after a confirmation", async () => {
+      await evaluateOne();
+      fireEvent.click(screen.getByLabelText("Back"));
+      fireEvent.click(screen.getByText("Cancel"));
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.click(screen.getByLabelText("Back"));
+      fireEvent.click(screen.getByText("Leave"));
+      await screen.findByText("Choose a scenario");
+    });
+  });
+
   it("is not exported without the answer that is being written", async () => {
     const long = "Guten Tag und willkommen. ".repeat(80).trim();
     open(Conversation, { save_conversation_session: () => 7, ask_ai_conversation: () => long, save_export: () => "/downloads/one.md" });
