@@ -64,6 +64,12 @@ describe("answers of the AI", () => {
     expect(compareForm("suis allé/e", "e")).toBe("wrong");
     expect(compareForm("suis allé/allée", "allée")).toBe("wrong");
     expect(compareForm("", "")).toBe("exact");
+    // The auxiliary is written once for both forms of the participle.
+    for (const answer of ["suis allé", "suis allée", "suis allé/allée"]) {
+      expect(compareForm("suis allé/allée", answer)).toBe("exact");
+    }
+    expect(compareForm("suis allé/allée", "suis alle")).toBe("accents");
+    expect(compareForm("suis allé/allée", "suis")).toBe("wrong");
   });
 
   it("refuses a lesson without a title or an explanation", () => {
