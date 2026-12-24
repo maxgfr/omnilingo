@@ -72,6 +72,17 @@ describe("answers of the AI", () => {
     expect(compareForm("suis allé/allée", "suis")).toBe("wrong");
   });
 
+  it("takes what is in parentheses in the form of a verb as optional", () => {
+    for (const answer of ["sommes allés", "sommes allées", "sommes allé(e)s"]) {
+      expect(compareForm("sommes allé(e)s", answer)).toBe("exact");
+    }
+    for (const answer of ["êtes allé", "êtes allée", "êtes allés", "êtes allées"]) {
+      expect(compareForm("êtes allé(e)(s)", answer)).toBe("exact");
+    }
+    expect(compareForm("sommes allé(e)s", "sommes allé")).toBe("wrong");
+    expect(compareForm("(none)", "")).toBe("wrong");
+  });
+
   it("refuses a lesson without a title or an explanation", () => {
     expect(readLesson('{"title": "Perfekt"}', 1)).toBeNull();
     expect(readLesson("sorry", 1)).toBeNull();

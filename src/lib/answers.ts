@@ -29,6 +29,15 @@ function wordForms(form: string): string[] {
   return words[index].split("/").map((part) => words.map((word, i) => (i === index ? part : word)).join(" "));
 }
 
+/** What is in parentheses is optional: "allé(e)s" is "allés" or "allées". */
+function readings(form: string): string[] {
+  let forms = [form];
+  while (forms.length < 64 && forms.some((f) => /\([^()]+\)/.test(f))) {
+    forms = forms.flatMap((f) => (/\([^()]+\)/.test(f) ? ["", "$1"].map((kept) => f.replace(/\(([^()]+)\)/, kept)) : [f]));
+  }
+  return forms.filter((f) => f.trim());
+}
+
 /**
  * A form that has several is written "gehe / geh": any one of them is right, and so are all of
  * them. Without spaces ("hablara/hablase") they count as such only when each is as long as the
@@ -41,6 +50,6 @@ export function compareForm(expected: string, given: string): "exact" | "accents
   const parts = spaced.length > 1 ? spaced : expected.split("/");
   const alternatives = parts.every((part) => part.length > 1 && words(part) === words(parts[0]));
   const forms = spaced.length > 1 || alternatives ? parts : wordForms(expected);
-  const results = [expected, ...forms].map((form) => compareAnswer(form, given));
+  const results = [expected, ...[expected, ...forms].flatMap(readings)].map((form) => compareAnswer(form, given));
   return results.includes("exact") ? "exact" : results.includes("accents") ? "accents" : "wrong";
 }
