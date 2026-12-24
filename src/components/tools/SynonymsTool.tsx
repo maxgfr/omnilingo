@@ -70,6 +70,8 @@ export default function SynonymsTool({ onWordClick, initialWord, activePair, onI
   const handleSearch = useCallback(async () => {
     if (!input.trim() || loading || !activePair) return;
     setLoading(true); setStructured(null); setFallback(null); setError(null);
+    // The answer kept for this page is the one to the previous question.
+    useAppStore.getState().setToolResult("synonyms", null);
     try {
       const level = "A2";
       const srcName = activePair.source_name;

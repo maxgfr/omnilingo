@@ -75,6 +75,8 @@ export default function SentenceMiningTool({ onWordClick, activePair, initialWor
     if (!input.trim() || loading || !activePair) return;
     setLoading(true);
     setResult(null);
+    // The answer kept for this page is the one to the previous question.
+    useAppStore.getState().setToolResult("mining", null);
     setError(null);
 
     try {

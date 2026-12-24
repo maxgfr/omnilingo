@@ -13,6 +13,7 @@ import Corrector from "../views/Corrector";
 import Dictionary from "../views/Dictionary";
 import Grammar from "../views/Grammar";
 import Settings from "../views/Settings";
+import Synonyms from "../views/Synonyms";
 
 // The views, the store and the bridge as they are: only the backend is replaced.
 
@@ -382,6 +383,29 @@ describe("corrector", () => {
     await screen.findByText("I am here.");
     await screen.findByText(/did not explain all its corrections/);
     expect(screen.queryByText(/No errors found/)).toBeNull();
+  });
+});
+
+describe("writing tools", () => {
+  it("do not show the answer to the previous question under a new one", async () => {
+    const commands: Backend = {
+      ask_ai: ({ prompt }) =>
+        String(prompt).includes('antonyms for "traurig"')
+          ? new Promise<string>(() => {})
+          : JSON.stringify({ synonyms: [{ word: "froh" }], antonyms: [] }),
+    };
+    const first = open(Synonyms, commands);
+    const ask = (word: string) =>
+      fireEvent.keyDown(type("Type a word...", word), { key: "Enter" });
+    ask("gl\u00fccklich");
+    await screen.findByText("froh");
+    ask("traurig");
+    await waitFor(() => expect(calls("ask_ai").some(({ prompt }) => String(prompt).includes('for "traurig"'))).toBe(true));
+    // Another page while the AI answers, then back.
+    first.unmount();
+    open(Synonyms, commands);
+    expect(screen.getByDisplayValue("traurig")).toBeTruthy();
+    expect(screen.queryByText("froh")).toBeNull();
   });
 });
 
