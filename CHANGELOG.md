@@ -1,3 +1,12 @@
+## [2.17.11](https://github.com/maxgfr/omnilingo/compare/v2.17.10...v2.17.11) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ai:** look for the Claude and Codex CLIs in ~/.local/bin ([9aa3e44](https://github.com/maxgfr/omnilingo/commit/9aa3e4493cb0601aa508defc7b80737c25acf9a4))
+* **conjugation:** ask before replacing a verb already saved ([7cb30b6](https://github.com/maxgfr/omnilingo/commit/7cb30b6f084dda9c788802caa2b49911e16c8820))
+* **conversation:** keep an evaluation in progress when the page is left ([70ad822](https://github.com/maxgfr/omnilingo/commit/70ad8223fab96d63a2fb5347091e3ba7eb15182f))
+
 ## [2.17.10](https://github.com/maxgfr/omnilingo/compare/v2.17.9...v2.17.10) (2026-12-24)
 
 
