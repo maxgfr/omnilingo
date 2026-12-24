@@ -1248,6 +1248,8 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
           </h2>
         </div>
 
+        {noticeBox && <div className="mb-6">{noticeBox}</div>}
+
         {/* Scores */}
         <div className="space-y-4 mb-8">
           {scores.map((item) => (

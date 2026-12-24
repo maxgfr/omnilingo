@@ -221,6 +221,30 @@ describe("conversation", () => {
     expect(calls("ask_ai")).toHaveLength(0);
   });
 
+  it("says that its end could not be saved, on the evaluation too", async () => {
+    let full = false;
+    const { container } = open(Conversation, {
+      save_conversation_session: () => 7,
+      update_conversation_session_messages: () => {
+        if (full) throw new Error("the disk is full");
+        return null;
+      },
+      ask_ai: ({ prompt }) =>
+        String(prompt).includes("Evaluate the STUDENT")
+          ? '{"fluency": 3, "grammar": 3, "vocabulary": 3, "corrections": [], "summary": ""}'
+          : "Guten Abend.",
+    });
+    fireEvent.click(screen.getByText("At the Restaurant"));
+    await screen.findByText("Guten Abend.");
+    say("Einen Tisch, bitte.");
+    await waitFor(() => expect(screen.getAllByText("Guten Abend.")).toHaveLength(2));
+    await waitFor(() => expect(savedMessages()).toHaveLength(3));
+    full = true;
+    fireEvent.click(await screen.findByText("End & evaluate"));
+    await screen.findByText("Fluency");
+    await waitFor(() => expect(container.textContent).toContain("the disk is full"));
+  });
+
   it("is not given marks that the AI did not give", async () => {
     open(Conversation, {
       save_conversation_session: () => 7,
