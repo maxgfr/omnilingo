@@ -245,6 +245,21 @@ describe("conversation", () => {
     await waitFor(() => expect(container.textContent).toContain("the disk is full"));
   });
 
+  it("is not exported without the answer that is being written", async () => {
+    const long = "Guten Tag und willkommen. ".repeat(80).trim();
+    open(Conversation, { save_conversation_session: () => 7, ask_ai_conversation: () => long, save_export: () => "/downloads/one.md" });
+    fireEvent.click(screen.getByText("Free conversation"));
+    say("Hallo");
+    await screen.findByText("Stop");
+    fireEvent.click(screen.getByTitle("Export"));
+    expect(calls("save_export")).toHaveLength(0);
+    fireEvent.click(screen.getByText("Stop"));
+    await screen.findByText(long);
+    fireEvent.click(screen.getByTitle("Export"));
+    await waitFor(() => expect(calls("save_export")).toHaveLength(1));
+    expect(calls("save_export")[0].content).toContain(long);
+  });
+
   it("is not given marks that the AI did not give", async () => {
     open(Conversation, {
       save_conversation_session: () => 7,

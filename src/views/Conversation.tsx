@@ -1376,7 +1376,9 @@ Scoring: 1=struggled, 3=adequate, 5=excellent. Include 2-5 corrections for the s
               <button
                 onClick={handleExportConversation}
                 aria-label={t("conversation.export")}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+                // The answer being written is not one of the messages yet.
+                disabled={isStreaming}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors disabled:opacity-50"
                 title={t("conversation.export")}
               >
                 <FileDown size={14} />
