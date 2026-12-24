@@ -8,6 +8,7 @@ import { AppProvider } from "../store/AppContext";
 import { useAppStore } from "../store/useAppStore";
 import DictionaryPairSelector from "../components/DictionaryPairSelector";
 import Layout from "../components/Layout";
+import Conjugation from "../views/Conjugation";
 import Conversation from "../views/Conversation";
 import Corrector from "../views/Corrector";
 import Dictionary from "../views/Dictionary";
@@ -426,6 +427,42 @@ describe("dictionary entries that could not be read", () => {
     fireEvent.click(await screen.findByText("Save"));
     fireEvent.click(await screen.findByText("Replace it with this one"));
     await waitFor(() => expect(calls("save_dictionary_entry").map((call) => call.replace)).toEqual([false, true]));
+  });
+});
+
+describe("conjugation", () => {
+  const saved = { id: 4, language_pair_id: 1, infinitive: "gehen", translation: "to go", level: null, verb_type: null, auxiliary: null, is_separable: false, conjugations: { present: { ich: "gehe (saved)" } }, examples: null };
+  const generated = '{"infinitive": "gehen", "translation": "to go", "conjugations": {"present": {"ich": "gehe"}}}';
+
+  async function saveAgain() {
+    open(Conjugation, { get_verbs: () => [saved], ask_ai: () => generated, save_verb: () => 4 });
+    fireEvent.keyDown(type("Type a verb...", "gehen"), { key: "Enter" });
+    fireEvent.click(await screen.findByText("Save"));
+    await screen.findByText("This verb is already saved, with its own conjugations.");
+    expect(calls("save_verb")).toHaveLength(0);
+  }
+
+  it("already saved is replaced only when asked", async () => {
+    await saveAgain();
+    fireEvent.click(screen.getByText("Replace it with this one"));
+    await screen.findByText("Added");
+    expect(calls("save_verb")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("already saved can be opened instead", async () => {
+    await saveAgain();
+    fireEvent.click(screen.getByText("Open the saved one"));
+    await screen.findByText("gehe (saved)");
+    expect(calls("save_verb")).toHaveLength(0);
+  });
+
+  it("not saved yet is saved at once", async () => {
+    open(Conjugation, { get_verbs: () => [], ask_ai: () => generated, save_verb: () => 4 });
+    fireEvent.keyDown(type("Type a verb...", "gehen"), { key: "Enter" });
+    fireEvent.click(await screen.findByText("Save"));
+    await screen.findByText("Added");
+    expect(calls("save_verb")).toHaveLength(1);
   });
 });
 

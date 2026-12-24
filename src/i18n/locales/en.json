@@ -98,6 +98,9 @@
     "practice": "Practice",
     "tryAgain": "Try again",
     "savedVerbs": "Saved verbs",
+    "alreadySaved": "This verb is already saved, with its own conjugations.",
+    "openSaved": "Open the saved one",
+    "replaceSaved": "Replace it with this one",
     "noSavedVerbs": "No saved verbs yet. Generate one above and save it to find it here.",
     "deleteVerbConfirm": "Delete this verb?",
     "checkAccents": "Check the accents: {{answer}}"

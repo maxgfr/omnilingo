@@ -41,6 +41,8 @@ export default function Conjugation() {
   const [savingVerb, setSavingVerb] = useState(false);
   const [verbSaved, setVerbSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The verb saved before under the same infinitive, until the user chose which one to keep.
+  const [conflict, setConflict] = useState<Verb | null>(null);
 
   const [currentVerb, setCurrentVerb] = useState<Verb | null>(() => {
     if (cachedState?.aiVerb) {
@@ -181,6 +183,7 @@ export default function Conjugation() {
     setGeneratingVerb(true);
     setGenerationError(null);
     setVerbSaved(false);
+    setConflict(null);
     try {
       const sourceName = activePair.source_name;
       const targetName = activePair.target_name;
@@ -226,11 +229,17 @@ Rules:
   }, [activePair, aiVerbInput, generatingVerb, t]);
 
   // ── Save AI-generated verb to DB ─────────────────────────────────
-  const handleSaveVerb = useCallback(async () => {
+  // Saving replaces the verb of the same infinitive: only when asked.
+  const handleSaveVerb = useCallback(async (replace = false) => {
     if (!activePair || !currentVerb || savingVerb) return;
     setSavingVerb(true);
     setSaveError(null);
     try {
+      const existing = replace
+        ? undefined
+        : (await bridge.getVerbs(activePair.id)).find((v) => v.infinitive === currentVerb.infinitive && v.id !== currentVerb.id);
+      setConflict(existing ?? null);
+      if (existing) return;
       const newId = await bridge.saveVerb(
         activePair.id,
         currentVerb.infinitive,
@@ -272,6 +281,7 @@ Rules:
       return;
     }
     setListError(null);
+    setConflict(null);
     setCurrentVerb({ ...verb, conjugations });
     setVerbSaved(true);
     setGenerationError(null);
@@ -307,6 +317,7 @@ Rules:
     setChecked(false);
     setRevealed(false);
     setVerbSaved(false);
+    setConflict(null);
     setGenerationError(null);
     setView("table");
     setAiVerbInput("");
@@ -505,7 +516,7 @@ Rules:
                 positive id, which used to hide the button entirely. */}
             {!verbSaved && (
               <button
-                onClick={handleSaveVerb}
+                onClick={() => handleSaveVerb()}
                 disabled={savingVerb}
                 className="ml-auto flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium transition-colors disabled:opacity-50"
               >
@@ -531,6 +542,18 @@ Rules:
 
           {saveError && (
             <p className="text-xs text-rose-600 dark:text-rose-400">{saveError}</p>
+          )}
+
+          {conflict && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 p-4 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/10 text-sm text-amber-800 dark:text-amber-300">
+              <p className="flex-1 min-w-48">{t("conjugation.alreadySaved")}</p>
+              <button onClick={() => handleSelectSavedVerb(conflict)} className="font-medium underline">
+                {t("conjugation.openSaved")}
+              </button>
+              <button onClick={() => handleSaveVerb(true)} disabled={savingVerb} className="font-medium underline">
+                {t("conjugation.replaceSaved")}
+              </button>
+            </div>
           )}
 
           {/* Table view: full conjugation table for all tenses */}
