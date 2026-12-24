@@ -1,3 +1,18 @@
+## [2.17.10](https://github.com/maxgfr/omnilingo/compare/v2.17.9...v2.17.10) (2026-12-24)
+
+
+### Bug Fixes
+
+* **conjugation:** accept each form when only one word of the answer has several ([394b17d](https://github.com/maxgfr/omnilingo/commit/394b17d1c9f0bcaa582f3fd6096f7ae311fe15d0))
+* **conjugation:** take what is in parentheses in a form as optional ([b40973a](https://github.com/maxgfr/omnilingo/commit/b40973ae9e66c03613d1bf01234764ce34fd85cd))
+* **conversation:** do not export while an answer is being written ([3b72753](https://github.com/maxgfr/omnilingo/commit/3b727532bd40d6248f0aa70dbb24249648d109d0))
+* **conversation:** say on the evaluation too that the end was not saved ([a63f29d](https://github.com/maxgfr/omnilingo/commit/a63f29d2d89d4ed3d4c4403b260f8ecb04d3e23f))
+* **db:** keep the copy of the data when the app is opened twice during an update ([b1a48f3](https://github.com/maxgfr/omnilingo/commit/b1a48f3dabc6198581d89612b3c356c2e847af4e))
+* **grammar:** do not go on with the questions asked about another lesson ([674608f](https://github.com/maxgfr/omnilingo/commit/674608f561c39b9bee4525d4a30fe2ca2029536e))
+* **grammar:** start the exercises of a new lesson unanswered ([bff54ac](https://github.com/maxgfr/omnilingo/commit/bff54acaa8d6f6ac3dfdc7a9644725a7a78ef6ae))
+* **settings:** do not offer a key to another provider by way of a local one ([3e33c5b](https://github.com/maxgfr/omnilingo/commit/3e33c5b07bd3f672225bb9fa9a5a832e69282a3e))
+* **tools:** do not show the previous answer under a new question ([25b673a](https://github.com/maxgfr/omnilingo/commit/25b673aa05f4a5dcc72fe9f30804dde6130b4750))
+
 ## [2.17.9](https://github.com/maxgfr/omnilingo/compare/v2.17.8...v2.17.9) (2026-12-23)
 
 
