@@ -577,8 +577,9 @@ Answer the student's question concisely. Write explanations in ${activePair.sour
             </h3>
             <div className="space-y-6">
               {exercises.map((exercise, i) => (
+                // Those of another lesson are other exercises, not yet answered.
                 <div
-                  key={i}
+                  key={`${selectedTopic.explanation}-${i}`}
                   className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5"
                 >
                   <div className="text-xs text-gray-400 dark:text-gray-500 mb-3 font-medium uppercase tracking-wide">

@@ -453,6 +453,30 @@ describe("grammar", () => {
     await screen.findByText("About Dativ");
   });
 
+  it("starts the exercises of a new lesson, even when it opens over another one", async () => {
+    const exercises = (question: string) => [{ type: "qcm", question, options: ["der", "dem"], correctIndex: 1 }];
+    const saved = {
+      ...JSON.parse(lesson("Dativ")),
+      exercises: exercises("Mit ... Mann?"),
+      id: "12",
+      language_pair_id: pairId,
+      display_order: 1,
+      title_source: null,
+    };
+    let answer = (_text: string) => {};
+    open(Grammar, {
+      get_grammar_topics: () => [saved],
+      ask_ai: ({ prompt }) =>
+        String(prompt).includes('about "Perfekt"') ? new Promise<string>((resolve) => { answer = resolve; }) : "",
+    });
+    await generate("Perfekt");
+    fireEvent.click(screen.getByText("Dativ"));
+    fireEvent.click(await screen.findByText("dem"));
+    answer(JSON.stringify({ ...JSON.parse(lesson("Perfekt")), exercises: exercises("Ich ... gelernt?") }));
+    await screen.findByText("Ich ... gelernt?");
+    expect(screen.getByText("dem").closest("button")!.disabled).toBe(false);
+  });
+
   it("says when the AI answered something that is not a lesson", async () => {
     open(Grammar, { ask_ai: () => "I cannot help with that." });
     await generate("Perfekt");
